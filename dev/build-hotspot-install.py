@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build scripts/hotspot-install.rsc from dev/hotspot-install.src.rsc, the pages in hotspot/ and the ACME script.
+"""Build hotspot-install.rsc from dev/hotspot-install.src.rsc, the pages in hotspot/ and the ACME script.
 
 Usage: python3 dev/build-hotspot-install.py
 """
@@ -10,7 +10,7 @@ from importlib import import_module
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "dev" / "hotspot-install.src.rsc"
 ACME = ROOT / "dev" / "hotspot-acme-letsencrypt.rsc"
-OUT = ROOT / "scripts" / "hotspot-install.rsc"
+OUT = ROOT / "hotspot-install.rsc"
 PAGES = ["login.html", "rlogin.html", "redirect.html", "logout.html", "status.html", "alogin.html", "error.html", "api.json"]
 PLACEHOLDER = "hmservername.fr"
 

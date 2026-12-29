@@ -3,7 +3,7 @@
 # Needs HTTPS access to raw.githubusercontent.com. Messages go to the router log with the prefix "loader:".
 # RouterOS 6 has no trusted CA store: the certificate is checked on RouterOS 7 only.
 :local name "routeros-upgrade.rsc"
-:local url ("https://raw.githubusercontent.com/Adipsys/mikrotik/stable/scripts/" . $name)
+:local url ("https://raw.githubusercontent.com/Adipsys/mikrotik/stable/" . $name)
 :local dst ("loader-" . $name)
 :local cc "yes"
 :if ([:pick [/system resource get version] 0 1] = "6") do={ :set cc "no" }

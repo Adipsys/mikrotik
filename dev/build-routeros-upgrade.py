@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Build scripts/routeros-upgrade.rsc (one file to paste or import) from dev/routeros-upgrade-step.rsc.
+"""Build routeros-upgrade.rsc (one file to paste or import) from dev/routeros-upgrade-step.rsc.
 
 The task stores the script in /system script, adds a startup scheduler that runs it after each reboot,
 then runs the first step. The script removes the scheduler itself on DONE or STOP.
 
-Usage: python3 dev/build-routeros-upgrade.py   ->  writes scripts/routeros-upgrade.rsc
+Usage: python3 dev/build-routeros-upgrade.py   ->  writes routeros-upgrade.rsc
 """
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE / "routeros-upgrade-step.rsc"
-OUT = HERE.parent / "scripts" / "routeros-upgrade.rsc"
+OUT = HERE.parent / "routeros-upgrade.rsc"
 POLICY = "ftp,reboot,read,write,policy,test,password,sniff,sensitive"
 
 
