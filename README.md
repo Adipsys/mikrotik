@@ -10,6 +10,18 @@ Scripts RouterOS pour les routeurs MikroTik dont le HotSpot utilise le portail c
 Ils se lancent en tâche Cloutik, depuis le terminal ou avec `/import`. Tous les messages vont dans le journal du
 routeur.
 
+## hotspot/ : fichiers du portail captif
+
+Modèle des pages HotSpot à déposer sur le routeur, pour renvoyer les utilisateurs vers le portail HotspotManager.
+
+1. Télécharger le dépôt (**Code → Download ZIP**) et garder le dossier `hotspot/`.
+2. Remplacer `hmservername.fr` par le nom du serveur HotspotManager dans `login.html`, `rlogin.html`, `redirect.html`,
+   `logout.html`, `status.html` et `api.json`. `alogin.html` et `error.html` ne changent pas.
+3. Copier le dossier dans **Files** sur le routeur et l'indiquer dans `html-directory` du profil HotSpot.
+
+Dans `api.json`, garder les guillemets autour de l'URL : sans eux, le JSON est invalide et la détection du portail
+(option DHCP 114) peut échouer.
+
 ## hotspot-acme-letsencrypt.rsc
 
 Seuls les **serveurs HotSpot actifs dont le `login.html` appelle HotspotManager** (`hotspot.php?login_url=`) sont
