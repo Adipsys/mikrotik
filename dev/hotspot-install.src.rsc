@@ -143,11 +143,35 @@
     :set isHm [$isHmHotspot $hsId $mac]
 }
 
-# the portal and the certificate need a working DNS
+# the router must reach HotspotManager and Let's Encrypt: all the network causes are given at once
+# $1 = server name. Returns "ok", "down: <cause>" (no connection) or "odd: <cause>" (it answers, but not as expected).
+# Built with :parse because :onerror is unknown to old RouterOS versions, which must still get the message about the version
+:local reach [:parse ":local r \"ok\"; :onerror e in={ /tool fetch url=(\"https://\" . \$1 . \"/\") output=none check-certificate=no duration=10s } do={ :local p [:find \$e \" (/\"]; :if ([:typeof \$p] = \"num\") do={ :set e [:pick \$e 0 \$p] }; :if ([:pick \$e 0 9] = \"failure: \") do={ :set e [:pick \$e 9 [:len \$e]] }; :set r (\"odd: \" . \$e); :if (\$e ~ \"timeout|unreachable|resolving|refused|no route\") do={ :set r (\"down: \" . \$e) } }; :return \$r"]
+:local acmeHost "acme-v02.api.letsencrypt.org"
 :local resolved ""
+:local acmeResolved ""
 :do { :set resolved [:tostr [:resolve $hmServer]] } on-error={}
-:if ([:len $resolved] = 0) do={ $stop ("name not found: " . $hmServer . ", check hmServer, the DNS and the Internet access of the router") }
+:do { :set acmeResolved [:tostr [:resolve $acmeHost]] } on-error={}
+:set bad ({})
+:if (([:len $resolved] = 0) && ([:len $acmeResolved] = 0)) do={
+    :set bad ($bad, "no name can be resolved: check the Internet access and the DNS servers of the router (IP > DNS)")
+} else={
+    :if ([:len $resolved] = 0) do={ :set bad ($bad, ("name not found: " . $hmServer . ", check hmServer")) } else={
+        :local state [$reach $hmServer]
+        :if ([:pick $state 0 4] = "down") do={ :set bad ($bad, ("HotspotManager cannot be reached at https://" . $hmServer . " (" . [:pick $state 6 [:len $state]] . ")")) }
+        :if ([:pick $state 0 3] = "odd") do={ $warn ("unexpected answer from https://" . $hmServer . " (" . [:pick $state 5 [:len $state]] . ")") }
+    }
+    :if ([:len $acmeResolved] = 0) do={ :set bad ($bad, ("name not found: " . $acmeHost . " (HTTPS certificate), check the DNS servers of the router")) } else={
+        :local state [$reach $acmeHost]
+        :if ($state != "ok") do={ :set bad ($bad, ("Let's Encrypt cannot be reached at https://" . $acmeHost . ", needed for the HTTPS certificate (" . [:pick $state ([:find $state ":"] + 2) [:len $state]] . ")")) }
+    }
+}
+:if ([:len $bad] > 0) do={
+    :foreach b in=$bad do={ :put ("hminstall: - " . $b); :log error ("hminstall: - " . $b) }
+    $stop "the router does not have the network access it needs, nothing was changed"
+}
 :if ($resolved != $hmIp) do={ $warn ($hmServer . " points to " . $resolved . ", not to hmIp " . $hmIp . ": check hmIp, unless this is intended") }
+$info "network access: HotspotManager and Let's Encrypt can be reached"
 
 $info ("started on RouterOS " . $ver . ", server " . $hmServer . " (" . $hmIp . "), interface " . $hsInterface)
 :local problems 0

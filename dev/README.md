@@ -10,6 +10,6 @@ Les deux scripts de la racine sont générés, ne pas les modifier à la main :
 | `hotspot-install.rsc` | `hotspot-install.src.rsc`, `hotspot-acme-letsencrypt.rsc` et les pages de `hotspot/` | `python3 dev/build-hotspot-install.py` |
 | `routeros-upgrade.rsc` | `routeros-upgrade-step.rsc` | `python3 dev/build-routeros-upgrade.py` |
 
-- `hotspot-acme-letsencrypt.rsc` : partie HTTPS de l'installation. Peut aussi être lancé seul sur un hotspot déjà installé.
-- `loaders/` : à coller une fois dans une tâche Cloutik, ils téléchargent la dernière version du script et la lancent. Il n'y
-  en a pas pour l'installation, car ses réglages sont à remplir.
+- `hotspot-acme-letsencrypt.rsc` : partie HTTPS, incluse dans l'installation. Plus proposée seule.
+- `loaders/routeros-upgrade.rsc` : à coller une fois dans une tâche Cloutik, il télécharge la dernière version de la mise à
+  jour et la lance. Il n'y en a pas pour l'installation, car ses réglages sont à remplir.
