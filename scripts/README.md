@@ -4,43 +4,60 @@
 
 | Script | Rôle | RouterOS | Préfixe du journal |
 |---|---|---|---|
+| [`hotspot-install.rsc`](hotspot-install.rsc) | **Installation complète** : portail, RADIUS, CoA, hotspot, HTTPS, logs en option | 7.23 et plus | `hminstall:` |
 | [`routeros-upgrade.rsc`](routeros-upgrade.rsc) | Mise à jour vers la dernière RouterOS v7 stable et RouterBOOT, étape par étape. **Redémarre le routeur plusieurs fois** | 6.48 et plus, 7.x | `upgrade:` |
-| [`hotspot-acme-letsencrypt.rsc`](hotspot-acme-letsencrypt.rsc) | HTTPS du HotSpot : nom IP Cloud, certificat Let's Encrypt, API de portail captif | 7.23 et plus | `acme:` |
 
 Pour lancer un script : le copier dans **Files** sur le routeur, puis dans le terminal
 `/import file-name=nom-du-script.rsc`. Il peut aussi être envoyé en tâche Cloutik. Le résultat est dans le journal du
 routeur (**Log**).
 
-## hotspot-acme-letsencrypt.rsc
+## hotspot-install.rsc
 
-Seuls les **serveurs HotSpot actifs dont le `login.html` appelle HotspotManager** (`hotspot.php?login_url=`) sont
-configurés. Les autres serveurs HotSpot (portail local…) et ceux qui sont désactivés ne sont pas touchés.
+1. Créer le contrôleur et l'AP dans HotspotManager, et noter le secret RADIUS.
+2. Remplir les réglages en haut du script : `hmServer` (nom du serveur HM), `hmIp` (son adresse IP) et
+   `radiusSecret` sont **obligatoires**. Choisir aussi `sendLogs` (logs légaux).
+   Les valeurs se mettent entre les guillemets, dans le fichier sur le PC ou dans le texte collé dans la tâche Cloutik.
+3. Lancer le script et lire le journal, préfixe `hminstall:`. Le dernier message doit être `DONE`.
+4. Vérifier dans HotspotManager le NAS-ID et l'adresse MAC de l'AP donnés par le script, puis tester avec un téléphone.
+   Dans la fiche du contrôleur, laisser vide le champ de surcharge de l'IP : le routeur donne lui-même son nom.
 
-Ce que fait le script, dans l'ordre :
+L'interface doit déjà avoir une adresse IP et un serveur DHCP. Si un réglage manque ou si un contrôle échoue, le
+script donne la cause et s'arrête sur `STOP` sans rien modifier.
 
-1. Vérifie que RouterOS est en 7.23 ou plus.
-2. Active le DDNS MikroTik IP Cloud et récupère le nom du routeur (`xxxx.sn.mynetname.net`).
-3. Obtient un certificat Let's Encrypt pour ce nom avec le client ACME de RouterOS, ou reprend celui qui existe, et
-   attend jusqu'à 3 minutes qu'il soit émis. RouterOS le renouvelle ensuite.
-4. Pour chaque profil HotSpot concerné : met le nom HTTPS et le certificat, et ajoute les méthodes de connexion
-   `http-pap` et `https` si elles manquent (les méthodes existantes sont gardées).
-5. Fait pointer l'option DHCP 114 (API de portail captif, RFC 8910) vers le nouveau nom HTTPS : les options de code 114
-   existantes sont mises à jour ; sinon une option `iOS-CNA` est créée et ajoutée aux réseaux DHCP qui servent les
-   interfaces HotSpot.
-6. Vérifie `api.json` dans le dossier du HotSpot (API de portail captif servie sur `/api`) : le crée s'il manque, le
-   reconstruit si ce n'est pas un fichier de portail captif (l'ancien est gardé en `api.json.bak`) et corrige les
-   guillemets de l'URL du portail.
+Avant toute modification, le script sauvegarde la configuration sur le routeur : `before-hminstall-<date>.backup`
+(complète) et `.rsc` (lisible). Si la sauvegarde échoue, il s'arrête sans rien modifier. Pour revenir en arrière :
+**Files**, choisir le `.backup`, puis **Restore** (le routeur redémarre). Le `.backup` n'est pas chiffré et contient les
+mots de passe et secrets : ne pas le diffuser. Une sauvegarde est créée à chaque lancement : supprimer les anciennes.
 
-Ce qu'il ne modifie jamais : pare-feu, RADIUS, DNS, services d'administration, certificats non gérés par ACME, autres
-options DHCP.
+Les pages du portail vont dans le dossier `hotspot` (`flash/hotspot` si le routeur a un dossier `flash`), ou restent
+dans le dossier du hotspot existant. Chaque page est vérifiée : bonne, elle est gardée ; différente, elle est corrigée
+(copie en `.bak`) ; absente, elle est créée.
 
-Prérequis : IP Cloud disponible sur le routeur, et Let's Encrypt capable de valider le nom IP Cloud.
+Le serveur RADIUS HotspotManager est placé en premier : le routeur interroge les serveurs dans l'ordre et attend 3
+secondes ceux qui ne répondent pas. Les autres serveurs RADIUS du hotspot sont gardés et signalés : les désactiver s'ils
+ne servent plus.
 
-En cas d'échec : le script s'arrête à la première vérification qui échoue (version, IP Cloud, certificat), avant de
-modifier un profil HotSpot. Un profil HotSpot qui ne peut pas être configuré est remis dans son état d'origine, puis le
-script s'arrête. Le dernier message indique `completed successfully` ou `completed with N error(s)`.
+Réglages facultatifs :
 
-Le script peut être relancé : il reprend le certificat existant et ne change que ce qui manque encore.
+- `hsInterface` : vide, le script prend l'interface du hotspot existant, ou `bridge` pour une installation neuve. S'il y a
+  plusieurs hotspots, il s'arrête et demande lequel choisir. Tout ce qui est branché sur cette interface passe par le portail.
+- `macAuth` : `keep` ne change rien, `yes` active l'authentification par adresse MAC, `no` la désactive.
+- Ports RADIUS et CoA : vides, ceux du routeur sont gardés, ou 1812, 1813 et 3799 pour une installation neuve.
+
+Le HTTPS (nom IP Cloud et certificat Let's Encrypt) est obligatoire. Si le certificat n'est pas obtenu, un nouveau
+hotspot reste désactivé ; un hotspot déjà en service n'est pas coupé, mais le script le signale. Corriger la cause, puis
+relancer le script. Il peut être relancé à tout moment.
+
+Sur un hotspot existant, le script met en conformité avec HotspotManager, même s'il servait à un autre portail : les
+pages du portail modifiées sont remplacées (copie en `.bak`), un autre certificat est remplacé par Let's Encrypt et les
+méthodes de connexion autres que HTTP PAP, HTTPS et MAC sont retirées. À lancer de préférence en dehors des heures
+d'ouverture.
+
+Pour une installation neuve, ou un hotspot qui servait à un autre portail, le script renomme le routeur avec l'adresse
+MAC de `ether1` (NAS-ID). Il ne modifie ni le pare-feu, sauf la règle de log si `sendLogs` vaut `yes`, ni les services
+d'administration. Il prévient si le pare-feu risque de bloquer les messages CoA. Il ne gère pas le multi-SSID.
+
+Le fichier rempli contient le secret RADIUS : ne pas le publier, et le supprimer du routeur après usage.
 
 ## routeros-upgrade.rsc
 
@@ -66,9 +83,9 @@ Le script installe le script `upgrade-routeros` et un scheduler de démarrage `u
 
 ## Chargeurs
 
-Au lieu de coller un script, on colle une seule fois son chargeur, dans [`loaders/`](loaders/) (même nom de fichier). Le chargeur
-télécharge le script depuis la branche `stable` de ce dépôt et l'exécute : chaque lancement utilise la dernière version
-livrée, sans modifier la tâche Cloutik.
+Au lieu de coller un script, on colle une seule fois son chargeur, dans [`loaders/`](loaders/) (même nom de fichier). Le
+chargeur télécharge le script depuis la branche `stable` de ce dépôt et l'exécute : chaque lancement utilise la dernière
+version livrée, sans modifier la tâche Cloutik.
 
 - Le routeur doit avoir un accès HTTPS à `raw.githubusercontent.com`.
 - Le certificat est vérifié en RouterOS 7. RouterOS 6 n'a pas de magasin d'autorités de certification, il n'est donc
@@ -79,16 +96,25 @@ livrée, sans modifier la tâche Cloutik.
 
 | Script | Purpose | RouterOS | Log prefix |
 |---|---|---|---|
+| [`hotspot-install.rsc`](hotspot-install.rsc) | **Complete installation**: portal, RADIUS, CoA, hotspot, HTTPS, optional logs | 7.23 or later | `hminstall:` |
 | [`routeros-upgrade.rsc`](routeros-upgrade.rsc) | Upgrade to the latest stable RouterOS v7 and RouterBOOT, step by step. **Reboots the router several times** | 6.48 or later, 7.x | `upgrade:` |
-| [`hotspot-acme-letsencrypt.rsc`](hotspot-acme-letsencrypt.rsc) | HotSpot HTTPS: IP Cloud name, Let's Encrypt certificate, captive portal API | 7.23 or later | `acme:` |
 
 To run a script: copy it to **Files** on the router, then run `/import file-name=script-name.rsc` in the terminal.
 The result is in the router log.
 
+- **Installation**: create the controller and the AP in HotspotManager, fill in the settings at the top of the script
+  (`hmServer`, `hmIp` and `radiusSecret` are required),
+  then run it. The interface must already have an IP address and a DHCP server. The last message must be `DONE`. `STOP`
+  means nothing was changed. The configuration is first backed up on the router (`before-hminstall-<date>`): the
+  `.backup` file is not encrypted and contains the secrets, do not share it. The optional settings
+  (interface, MAC authentication, ports) keep what is already on the router when left as is. Without a certificate, a
+  new hotspot stays disabled; one that was already running is not cut. Fix the cause and run it again. An existing
+  hotspot is brought into line with HotspotManager, even if it was used by another portal: modified portal pages are replaced (copy in `.bak`) and another certificate is replaced by Let's Encrypt.
+  In HotspotManager, leave the controller IP override field empty. Portal pages go to the `hotspot` folder
+  (`flash/hotspot` if the router has a `flash` folder); missing pages are created.
+  On a new installation, the script renames the router with the MAC address of `ether1` (NAS-ID). The completed file contains the RADIUS
+  secret: do not publish it, and delete it from the router afterwards.
 - **Upgrade**: run it outside opening hours. `DONE` means the router is up to date. `STOP` means the step was cancelled
   without a reboot: read the message, fix the cause and run the script again.
-- **HTTPS**: install the portal pages first. The script only configures active HotSpot servers whose `login.html` calls
-  HotspotManager. It never changes the firewall, RADIUS or DNS. The last message is `completed successfully` or
-  `completed with N error(s)`. It can be run again safely.
 - **`loaders/`** (optional): short scripts that download the latest released version from this repository and run it.
   The router needs HTTPS access to `raw.githubusercontent.com`.

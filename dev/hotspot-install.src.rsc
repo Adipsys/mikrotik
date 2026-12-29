@@ -1,0 +1,435 @@
+# ============================================================
+# SETTINGS: fill in these lines, nothing else
+# ============================================================
+
+# --- Required: the script stops if one of these is missing ---
+# HotspotManager server name, without https://
+:local hmServer "wifi.example.com"
+# HotspotManager IP address
+:local hmIp ""
+# RADIUS secret, the same as in HotspotManager
+:local radiusSecret "CHANGE-ME"
+# Send user traffic logs to HotspotManager (legal logs): yes or no
+:local sendLogs "no"
+
+# --- Optional: leave as is if you do not need them ---
+# Interface of the hotspot network, with an IP address and a DHCP server
+# (empty: the interface of the existing HotspotManager hotspot, or "bridge" for a new installation)
+:local hsInterface ""
+# IP address that sends the CoA messages, if it is not hmIp
+:local coaIp ""
+# Authentication by MAC address: keep (not changed), yes or no
+:local macAuth "keep"
+# DNS servers, for example DNS Protect: "1.2.3.4,5.6.7.8" (empty: not changed)
+:local dnsServers ""
+# RADIUS and CoA ports, the same as in HotspotManager
+# (empty: the ports already set on the router, or 1812, 1813 and 3799 for a new installation)
+:local radiusAuthPort ""
+:local radiusAcctPort ""
+:local coaPort ""
+
+# ============================================================
+# Checks: nothing is changed before they all pass
+# ============================================================
+
+:local stop do={ :put ("hminstall: STOP " . $1); :log error ("hminstall: STOP " . $1); :error ("hminstall: " . $1) }
+:local info do={ :put ("hminstall: " . $1); :log info ("hminstall: " . $1) }
+:local warn do={ :put ("hminstall: WARNING " . $1); :log warning ("hminstall: WARNING " . $1) }
+
+# settings: all the errors are given at once
+:local bad ({})
+:if (([:len $hmServer] = 0) || ($hmServer = "wifi.example.com")) do={ :set bad ($bad, "hmServer is missing (HotspotManager server name)") } else={
+    :if (!($hmServer ~ "^[A-Za-z0-9.-]+\\.[A-Za-z]+\$")) do={ :set bad ($bad, ("hmServer must be a server name without https:// or path, not " . $hmServer)) }
+}
+:local ipFormat "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+\$"
+:if ([:len $hmIp] = 0) do={ :set bad ($bad, "hmIp is missing (HotspotManager IP address)") } else={
+    :if (!($hmIp ~ $ipFormat) || ([:typeof [:toip $hmIp]] != "ip")) do={ :set bad ($bad, ("hmIp is not an IP address: " . $hmIp)) }
+}
+:if (([:len $radiusSecret] = 0) || ($radiusSecret = "CHANGE-ME")) do={ :set bad ($bad, "radiusSecret is missing (RADIUS secret)") }
+:if (($sendLogs != "yes") && ($sendLogs != "no")) do={ :set bad ($bad, "sendLogs must be yes or no") }
+:if (($macAuth != "keep") && ($macAuth != "yes") && ($macAuth != "no")) do={ :set bad ($bad, "macAuth must be keep, yes or no") }
+:if ([:len $coaIp] > 0) do={
+    :if (!($coaIp ~ $ipFormat) || ([:typeof [:toip $coaIp]] != "ip")) do={ :set bad ($bad, ("coaIp is not an IP address: " . $coaIp)) }
+}
+:foreach portName,v in={"radiusAuthPort"=$radiusAuthPort; "radiusAcctPort"=$radiusAcctPort; "coaPort"=$coaPort} do={
+    :local portOk ([:len $v] = 0)
+    :if ($v ~ "^[0-9]+\$") do={ :if (([:tonum $v] >= 1) && ([:tonum $v] <= 65535)) do={ :set portOk true } }
+    :if ($portOk = false) do={ :set bad ($bad, ($portName . " is not a port number: " . $v)) }
+}
+:if ([:len $bad] > 0) do={
+    :foreach b in=$bad do={ :put ("hminstall: - " . $b); :log error ("hminstall: - " . $b) }
+    $stop ([:len $bad] . " setting(s) to correct at the top of the script, nothing was changed")
+}
+
+:local ver [/system resource get version]
+:local d1 [:find $ver "."]
+:local minorText ""
+:local pos ($d1 + 1)
+:while ([:pick $ver $pos] ~ "^[0-9]\$") do={ :set minorText ($minorText . [:pick $ver $pos]); :set pos ($pos + 1) }
+:local major [:tonum [:pick $ver 0 $d1]]
+:local minor [:tonum $minorText]
+:if (($major < 7) || (($major = 7) && ($minor < 23))) do={ $stop ("RouterOS 7.23 minimum, this router runs " . $ver . ": run routeros-upgrade.rsc first") }
+:if ([:len [/system scheduler find where name="upgrade-auto"]] > 0) do={ $stop "RouterOS upgrade in progress, wait for upgrade: DONE in the log" }
+:local menuOk true
+:do { :local c [:parse ":return [:len [/ip hotspot find]]"]; :local n [$c] } on-error={ :set menuOk false }
+:if ($menuOk = false) do={ $stop "the hotspot package is missing" }
+:local modeOk true
+:do { :if ([:tostr [/system device-mode get hotspot]] = "false") do={ :set modeOk false } } on-error={}
+:if ($modeOk = false) do={ $stop "hotspot is blocked by device-mode: run /system/device-mode/update mode=advanced and confirm on the router" }
+
+# base MAC address = NAS-ID and AP address in HotspotManager
+:local macText ""
+:do { :set macText [:tostr [/interface ethernet get [find where default-name="ether1"] mac-address]] } on-error={}
+:if ([:len $macText] != 17) do={ $stop "MAC address of ether1 not found" }
+:local mac ""
+:for i from=0 to=16 do={ :local c [:pick $macText $i]; :if ($c = ":") do={ :set c "-" }; :set mac ($mac . $c) }
+
+# $1 = hotspot id, $2 = base MAC. True for a HotspotManager hotspot, even if some of its pages are missing or damaged:
+# one page calls hotspot.php, or the profile was created by this script, or it is named after the MAC and uses RADIUS
+:local isHmHotspot do={
+    :local pid [/ip hotspot profile find where name=[/ip hotspot get $1 profile]]
+    :if ([:len $pid] != 1) do={ :return false }
+    :local prof [/ip hotspot profile get $pid]
+    :if (($prof->"name") = "HotspotManager") do={ :return true }
+    :if (([:tostr ($prof->"use-radius")] = "true") && ([:pick [/ip hotspot get $1 name] 0 17] = $2)) do={ :return true }
+    :foreach page in={"login.html"; "rlogin.html"; "redirect.html"; "status.html"; "alogin.html"; "error.html"; "logout.html"; "api.json"} do={
+        :local l [/file find where name=(($prof->"html-directory") . "/" . $page)]
+        :if ([:len $l] = 1) do={
+            :if ([:typeof [:find [/file get [:pick $l 0] contents] "hotspot.php"]] != "nil") do={ :return true }
+        }
+    }
+    :return false
+}
+
+# active hotspots, and those that already call HotspotManager
+:local activeInterfaces ({})
+:local hmInterfaces ({})
+:foreach h in=[/ip hotspot find where !disabled] do={
+    :set activeInterfaces ($activeInterfaces, [:tostr [/ip hotspot get $h interface]])
+    :if ([$isHmHotspot $h $mac] = true) do={ :set hmInterfaces ($hmInterfaces, [:tostr [/ip hotspot get $h interface]]) }
+}
+:if ([:len $hsInterface] = 0) do={
+    :if ([:len $hmInterfaces] > 1) do={ $stop ("several HotspotManager hotspots (" . [:tostr $hmInterfaces] . "): set hsInterface to the one to check") }
+    :if ([:len $hmInterfaces] = 1) do={ :set hsInterface [:pick $hmInterfaces 0] } else={
+        :if ([:len $activeInterfaces] > 1) do={ $stop ("several hotspots (" . [:tostr $activeInterfaces] . "): set hsInterface to the one to use with HotspotManager") }
+        :if ([:len $activeInterfaces] = 1) do={ :set hsInterface [:pick $activeInterfaces 0] } else={ :set hsInterface "bridge" }
+    }
+}
+:if (([:len $hmInterfaces] > 0) && ([:typeof [:find $hmInterfaces $hsInterface]] = "nil")) do={
+    $stop ("a HotspotManager hotspot already runs on " . [:tostr $hmInterfaces] . ": this script does not add a second one on " . $hsInterface)
+}
+
+:if ([:len [/interface find where name=$hsInterface]] = 0) do={ $stop ("interface not found: " . $hsInterface) }
+:if ([:len [/ip address find where interface=$hsInterface && !disabled]] = 0) do={ $stop ("no IP address on interface " . $hsInterface) }
+:local dhcpIds [/ip dhcp-server find where interface=$hsInterface && !disabled]
+:if ([:len $dhcpIds] = 0) do={ $stop ("no DHCP server on interface " . $hsInterface) }
+:local pool [:tostr [/ip dhcp-server get [:pick $dhcpIds 0] address-pool]]
+:if ([:len [/ip pool find where name=$pool]] = 0) do={ :set pool "none" }
+
+# existing hotspot on this interface: brought into line with HotspotManager, even if it was used by another portal
+:local hsIds [/ip hotspot find where interface=$hsInterface]
+:if ([:len $hsIds] > 1) do={ $stop ("several hotspot servers on interface " . $hsInterface) }
+:local hsId ""
+:local wasActive false
+:local isHm false
+:local profileId ""
+:local dir ""
+:if ([:len $hsIds] = 1) do={
+    :set hsId [:pick $hsIds 0]
+    :if ([:tostr [/ip hotspot get $hsId disabled]] != "true") do={ :set wasActive true }
+    :local profileName [/ip hotspot get $hsId profile]
+    :set profileId [:pick [/ip hotspot profile find where name=$profileName] 0]
+    :set dir [/ip hotspot profile get $profileId html-directory]
+    :set isHm [$isHmHotspot $hsId $mac]
+}
+
+# the portal and the certificate need a working DNS
+:local resolved ""
+:do { :set resolved [:tostr [:resolve $hmServer]] } on-error={}
+:if ([:len $resolved] = 0) do={ $stop ("name not found: " . $hmServer . ", check hmServer, the DNS and the Internet access of the router") }
+:if ($resolved != $hmIp) do={ $warn ($hmServer . " points to " . $resolved . ", not to hmIp " . $hmIp . ": check hmIp, unless this is intended") }
+
+$info ("started on RouterOS " . $ver . ", server " . $hmServer . " (" . $hmIp . "), interface " . $hsInterface)
+:local problems 0
+:if (([:len $hsId] > 0) && ($isHm = false)) do={ $warn ("the hotspot " . [/ip hotspot get $hsId name] . " was used by another portal: it is moved to HotspotManager, its pages are kept as .bak") }
+
+# ============================================================
+# Backup of the current configuration, before any change
+# ============================================================
+
+:local stamp ""
+:local now ([:tostr [/system clock get date]] . "-" . [:tostr [/system clock get time]])
+:for i from=0 to=([:len $now] - 1) do={ :local c [:pick $now $i]; :if ($c ~ "^[0-9-]\$") do={ :set stamp ($stamp . $c) } }
+:local bk ("before-hminstall-" . $stamp)
+:if ([:len [/file find where name="flash"]] > 0) do={ :set bk ("flash/" . $bk) }
+:do { /system backup save name=$bk dont-encrypt=yes } on-error={}
+:do { /export file=$bk } on-error={}
+:foreach ext in={".backup"; ".rsc"} do={
+    :local saved false
+    :local i 0
+    :while (($saved = false) && ($i < 10)) do={
+        :local n [/file find where name=($bk . $ext)]
+        :if ([:len $n] = 1) do={ :if ([:tonum [/file get [:pick $n 0] size]] > 0) do={ :set saved true } }
+        :if ($saved = false) do={ :delay 500ms; :set i ($i + 1) }
+    }
+    :if ($saved = false) do={ $stop ("backup " . $bk . $ext . " could not be saved, nothing was changed (free space? old before-hminstall files?)") }
+}
+$info ("backup saved: " . $bk . ".backup / .rsc")
+
+# ============================================================
+# Clock and DNS
+# ============================================================
+
+:if ([:tostr [/system ntp client get enabled]] != "true") do={
+    /system ntp client set enabled=yes
+    :if ([:len [/system ntp client get servers]] = 0) do={ /system ntp client set servers=pool.ntp.org }
+    $info "NTP client enabled"
+}
+:if ([:len $dnsServers] > 0) do={
+    :foreach c in=[/ip dhcp-client find] do={ /ip dhcp-client set $c use-peer-dns=no }
+    /ip dns set servers=$dnsServers
+    $info ("DNS servers: " . $dnsServers)
+}
+
+# ============================================================
+# Captive portal pages
+# ============================================================
+
+:if ([:len $dir] = 0) do={
+    :set dir "hotspot"
+    :if ([:len [/file find where name="flash"]] > 0) do={ :set dir "flash/hotspot" }
+}
+# $1 = file, $2 = contents. Returns "ok" (already right), "fixed" (the old one is kept as .bak), "created" or "error"
+:local putFile do={
+    :local result "created"
+    :local ids [/file find where name=$1]
+    :if ([:len $ids] > 0) do={
+        :local old [/file get [:pick $ids 0] contents]
+        :if ($old = $2) do={ :return "ok" }
+        :set result "fixed"
+        :do { /file remove [find where name=($1 . ".bak")] } on-error={}
+        :do { /file add name=($1 . ".bak") contents=$old } on-error={}
+        :do { /file set [:pick $ids 0] contents=$2 } on-error={}
+    } else={
+        :do { /file add name=$1 contents=$2 } on-error={}
+    }
+    :local i 0
+    :while ($i < 10) do={
+        :local n [/file find where name=$1]
+        :if ([:len $n] = 1) do={ :if ([/file get [:pick $n 0] contents] = $2) do={ :return $result } }
+        :delay 500ms
+        :set i ($i + 1)
+    }
+    :return "error"
+}
+:local pageState ""
+:local pagesOk true
+:local pagesText ""
+#@FILES@
+:if ($pagesOk = false) do={ $stop ("the portal pages could not be written in " . $dir . " (free space?)") }
+$info ("portal pages in " . $dir . ":" . [:pick $pagesText 0 ([:len $pagesText] - 1)])
+
+# ============================================================
+# Identity, RADIUS and CoA
+# ============================================================
+
+:if ($isHm = false) do={ /system identity set name=$mac }
+:local ident [/system identity get name]
+:if ($ident != $mac) do={ $warn ("identity " . $ident . " kept: it must be the NAS-ID in HotspotManager (base MAC " . $mac . ")") }
+
+:local radiusIps {$hmIp}
+:if (([:len $coaIp] > 0) && ($coaIp != $hmIp)) do={ :set radiusIps {$hmIp; $coaIp} }
+:foreach ip in=$radiusIps do={
+    :local authPort $radiusAuthPort
+    :local acctPort $radiusAcctPort
+    :local found ""
+    :foreach r in=[/radius find] do={
+        :local a [/radius get $r]
+        :if (([:len $found] = 0) && ([:tostr ($a->"address")] = $ip) && ([:typeof [:find [:tostr ($a->"service")] "hotspot"]] != "nil")) do={ :set found $r }
+    }
+    :if ([:len $found] > 0) do={
+        :if ([:len $authPort] = 0) do={ :set authPort [/radius get $found authentication-port] }
+        :if ([:len $acctPort] = 0) do={ :set acctPort [/radius get $found accounting-port] }
+    } else={
+        :if ([:len $authPort] = 0) do={ :set authPort 1812 }
+        :if ([:len $acctPort] = 0) do={ :set acctPort 1813 }
+    }
+    :if ([:len $found] = 0) do={
+        /radius add service=hotspot address=$ip secret=$radiusSecret authentication-port=$authPort accounting-port=$acctPort timeout=3s require-message-auth=no comment="HotspotManager"
+        $info ("RADIUS server added: " . $ip . ", ports " . $authPort . " and " . $acctPort)
+    } else={
+        /radius set $found secret=$radiusSecret authentication-port=$authPort accounting-port=$acctPort timeout=3s require-message-auth=no disabled=no
+        $info ("RADIUS server updated: " . $ip . ", ports " . $authPort . " and " . $acctPort)
+    }
+}
+# the router asks the servers in order and waits for the timeout of each one: HotspotManager must be first
+:local hmRadius ""
+:foreach r in=[/radius find where !disabled] do={ :if (([:len $hmRadius] = 0) && ([:tostr [/radius get $r address]] = $hmIp) && ([:typeof [:find [:tostr [/radius get $r service]] "hotspot"]] != "nil")) do={ :set hmRadius $r } }
+:local firstRadius [:pick [/radius find] 0]
+:if ($hmRadius != $firstRadius) do={ /radius move $hmRadius destination=$firstRadius; $info ("RADIUS server " . $hmIp . " moved to the first place") }
+:local others ""
+:foreach r in=[/radius find where !disabled] do={
+    :local a [:tostr [/radius get $r address]]
+    :if (([:typeof [:find [:tostr [/radius get $r service]] "hotspot"]] != "nil") && ($a != $hmIp) && ($a != $coaIp) && ([:tostr [/radius get $r comment]] != "HotspotManager")) do={ :set others ($others . " " . $a) }
+}
+:if ([:len $others] > 0) do={ $warn ("other RADIUS servers are used for hotspots:" . $others . ", disable them if they are not needed") }
+# servers added by this script for a previous HotspotManager address
+:foreach r in=[/radius find where comment="HotspotManager" && !disabled] do={
+    :local old [:tostr [/radius get $r address]]
+    :if (($old != $hmIp) && ($old != $coaIp)) do={ /radius disable $r; $warn ("old RADIUS server disabled: " . $old) }
+}
+:if ([:len $coaPort] = 0) do={ :set coaPort [:tostr [/radius incoming get port]] }
+/radius incoming set accept=yes port=$coaPort
+$info ("CoA accepted on port " . $coaPort)
+
+# ============================================================
+# User profile and walled garden
+# ============================================================
+
+/ip hotspot user profile set [find where default=yes] shared-users=unlimited
+
+# *.example.com for wifi.example.com ; the full name if it has only two parts
+:local wgHost $hmServer
+:local rest [:pick $hmServer ([:find $hmServer "."] + 1) [:len $hmServer]]
+:if ([:typeof [:find $rest "."]] != "nil") do={ :set wgHost ("*." . $rest) }
+:local wgFound false
+:foreach w in=[/ip hotspot walled-garden find where !disabled] do={ :if ([:tostr [/ip hotspot walled-garden get $w dst-host]] = $wgHost) do={ :set wgFound true } }
+:if ($wgFound = false) do={ /ip hotspot walled-garden add dst-host=$wgHost comment="HotspotManager" }
+:set wgFound false
+:foreach w in=[/ip hotspot walled-garden ip find where !disabled] do={ :if ([:tostr [/ip hotspot walled-garden ip get $w dst-address]] = $hmIp) do={ :set wgFound true } }
+:if ($wgFound = false) do={ /ip hotspot walled-garden ip add dst-address=$hmIp action=accept comment="HotspotManager" }
+$info ("walled garden: " . $wgHost . " and " . $hmIp)
+
+# ============================================================
+# User traffic logs
+# ============================================================
+
+:if ($sendLogs = "yes") do={
+    :local la [/system logging action find where name="LogHM"]
+    :if ([:len $la] = 0) do={
+        /system logging action add name=LogHM target=remote remote=$hmIp remote-port=514 remote-log-format=syslog syslog-facility=local0
+    } else={
+        /system logging action set $la target=remote remote=$hmIp remote-port=514 remote-log-format=syslog syslog-facility=local0
+    }
+    :local rules [/system logging find where action="LogHM"]
+    :if ([:len $rules] = 0) do={ /system logging add action=LogHM topics=firewall prefix=$ident } else={ /system logging set $rules topics=firewall prefix=$ident disabled=no }
+    :local nats [/ip firewall nat find where chain="pre-hotspot" && action=log]
+    :if ([:len $nats] = 0) do={ /ip firewall nat add chain=pre-hotspot action=log comment="HotspotManager" } else={ /ip firewall nat enable $nats }
+    $info ("traffic logs sent to " . $hmIp . ":514")
+}
+
+# ============================================================
+# Hotspot profile and server
+# ============================================================
+
+:if ([:len $profileId] = 0) do={
+    :if ([:len [/ip hotspot profile find where name="HotspotManager"]] = 0) do={ /ip hotspot profile add name="HotspotManager" login-by=http-pap }
+    :set profileId [:pick [/ip hotspot profile find where name="HotspotManager"] 0]
+    /ip hotspot profile set $profileId html-directory=$dir login-by=http-pap
+}
+# https is kept, mac depends on macAuth, the other methods bypass the portal or do not work with it: removed
+:local loginBy {"http-pap"}
+:local hasMac false
+:foreach m in=[:toarray [/ip hotspot profile get $profileId login-by]] do={
+    :local method [:tostr $m]
+    :if ($method = "https") do={ :set loginBy ($loginBy, "https") }
+    :if ($method = "mac") do={ :set hasMac true }
+    :if (($method != "http-pap") && ($method != "https") && ($method != "mac")) do={ $warn ("login method removed: " . $method) }
+}
+:if (($macAuth = "yes") || (($macAuth = "keep") && ($hasMac = true))) do={ :set loginBy ($loginBy, "mac"); $info "MAC authentication: on" } else={
+    :if ($hasMac = true) do={ $warn "MAC authentication turned off (macAuth is no)" } else={ $info "MAC authentication: off" }
+}
+/ip hotspot profile set $profileId login-by=$loginBy use-radius=yes radius-accounting=yes radius-interim-update=5m radius-mac-format=XX-XX-XX-XX-XX-XX
+:if ($macAuth = "yes") do={ /ip hotspot profile set $profileId mac-auth-mode=mac-as-username-and-password }
+
+:if ([:len $hsId] = 0) do={
+    # no idle timeout: HotspotManager decides how long a session lasts. An existing hotspot keeps its own value
+    /ip hotspot add name=$ident interface=$hsInterface address-pool=$pool idle-timeout=none profile=[/ip hotspot profile get $profileId name] disabled=no
+    $info ("hotspot created: " . $ident . " on " . $hsInterface . ", pool " . $pool)
+} else={
+    :if ($isHm = false) do={ /ip hotspot set $hsId name=$ident }
+    /ip hotspot set $hsId disabled=no
+    :local hsName [/ip hotspot get $hsId name]
+    $info ("hotspot updated: " . $hsName)
+    :if ([:find ($hsName . ":") ($ident . ":")] != 0) do={ $warn ("hotspot name " . $hsName . " should be " . $ident); :set problems ($problems + 1) }
+}
+
+# ============================================================
+# HTTPS: Let's Encrypt certificate, DHCP option 114, api.json (messages: "acme:")
+# ============================================================
+
+:local httpsOk true
+:local acmeErrors 0
+:do {
+#@ACME@
+:set acmeErrors $nonFatalErrors
+} on-error={ :set httpsOk false }
+:if ($httpsOk = true) do={
+    :local lb [:tostr [/ip hotspot profile get $profileId login-by]]
+    :if ([:typeof [:find $lb "https"]] = "nil") do={ :set httpsOk false }
+}
+:if ($httpsOk = false) do={
+    :set problems ($problems + 1)
+    # HTTPS is mandatory: a new hotspot without it is not left running. One that was already running is not cut
+    :if ([:typeof [:find [:tostr [/ip hotspot profile get $profileId login-by]] "https"]] = "nil") do={
+        :if ($wasActive = false) do={
+            /ip hotspot disable [find where interface=$hsInterface]
+            $warn "HTTPS IS NOT READY, hotspot disabled: read the acme: messages in the log, then run this script again"
+        } else={
+            $warn "HTTPS IS NOT READY, the hotspot still runs without HTTPS: read the acme: messages in the log, then run this script again"
+        }
+    } else={
+        $warn "HTTPS could not be checked, previous settings kept: read the acme: messages in the log, then run this script again"
+    }
+}
+
+:if ($acmeErrors > 0) do={
+    :set problems ($problems + 1)
+    $warn ("automatic portal detection (DHCP option 114, api.json): " . $acmeErrors . " error(s), read the acme: messages in the log")
+}
+
+# ============================================================
+# Summary
+# ============================================================
+
+:if ([:len [/ip firewall filter find where action=fasttrack-connection && !disabled && !dynamic]] > 0) do={ $warn "fasttrack is active: bandwidth limits and quotas may not apply" }
+# CoA: would the firewall drop a new UDP packet from HotspotManager? Only a warning, the rules are never changed
+:local coaFrom $hmIp
+:if ([:len $coaIp] > 0) do={ :set coaFrom $coaIp }
+:local coaState ""
+:foreach f in=[/ip firewall filter find where chain="input" && !disabled] do={
+    :if ($coaState = "") do={
+        :local x [/ip firewall filter get $f]
+        :local act [:tostr ($x->"action")]
+        :local proto [:tostr ($x->"protocol")]
+        :local ports [:tostr ($x->"dst-port")]
+        :local src [:tostr ($x->"src-address")]
+        :local match true
+        :if (([:len $proto] > 0) && ($proto != "udp") && ($proto != "17")) do={ :set match false }
+        :if (([:len [:tostr ($x->"connection-state")]] > 0) && ([:typeof [:find [:tostr ($x->"connection-state")] "new"]] = "nil")) do={ :set match false }
+        :if (([:len $src] > 0) && ($src != $coaFrom)) do={ :set match false }
+        :if ([:len $ports] > 0) do={
+            :local portMatch false
+            :foreach part in=[:toarray $ports] do={
+                :local one [:tostr $part]
+                :local dash [:find $one "-"]
+                :if ([:typeof $dash] = "nil") do={
+                    :if ($one = $coaPort) do={ :set portMatch true }
+                } else={
+                    :if (([:tonum $coaPort] >= [:tonum [:pick $one 0 $dash]]) && ([:tonum $coaPort] <= [:tonum [:pick $one ($dash + 1) [:len $one]]])) do={ :set portMatch true }
+                }
+            }
+            :if ($portMatch = false) do={ :set match false }
+        }
+        :if ($match = true) do={
+            :if (($act = "drop") || ($act = "reject")) do={ :set coaState "blocked" }
+            # an accept rule limited to an interface or an address list may not apply to HotspotManager: not counted
+            :if (($act = "accept") && ([:len ([:tostr ($x->"in-interface")] . [:tostr ($x->"in-interface-list")] . [:tostr ($x->"src-address-list")])] = 0)) do={ :set coaState "open" }
+        }
+    }
+}
+:if ($coaState = "blocked") do={ $warn ("the firewall may block CoA messages (UDP " . $coaPort . " from " . $coaFrom . "): disconnections sent by HotspotManager may not work") }
+$info ("in HotspotManager, NAS-ID: " . $ident . " / AP MAC address: " . $mac)
+$info "in HotspotManager, leave the controller IP override field empty: the router gives its own name"
+$info ("time zone " . [:tostr [/system clock get time-zone-name]] . ", it must be the same in HotspotManager")
+:if ($problems = 0) do={ $info "DONE: installation completed, test the portal with a phone" } else={ $warn ("FINISHED WITH " . $problems . " PROBLEM(S), see the messages above") }
