@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build hotspot-install.rsc from dev/hotspot-install.src.rsc, the pages in hotspot/ and the ACME script.
+"""Build hotspot-install.rsc from dev/hotspot-install.src.rsc, the pages in HotspotManagerFiles/ and the ACME script.
 
 Usage: python3 dev/build-hotspot-install.py
 """
@@ -19,7 +19,7 @@ ros_string = import_module("build-routeros-upgrade").ros_string
 
 def page(name: str) -> str:
     """RouterOS line that writes one page, with the server name taken from $hmServer."""
-    text = (ROOT / "hotspot" / name).read_bytes().decode("utf-8").replace("\r\n", "\n")
+    text = (ROOT / "HotspotManagerFiles" / name).read_bytes().decode("utf-8").replace("\r\n", "\n")
     parts = [f'"{ros_string(part)}"' for part in text.split(PLACEHOLDER)]
     return (f':set pageState [$putFile ($dir . "/{name}") ({" . $hmServer . ".join(parts)})]\n'
             f':set pagesText ($pagesText . " {name} " . $pageState . ",")\n'

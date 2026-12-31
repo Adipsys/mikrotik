@@ -7,7 +7,7 @@ Les deux scripts de la racine sont générés, ne pas les modifier à la main :
 
 | Script | Sources | Commande |
 |---|---|---|
-| `hotspot-install.rsc` | `hotspot-install.src.rsc`, `hotspot-acme-letsencrypt.rsc` et les pages de `hotspot/` | `python3 dev/build-hotspot-install.py` |
+| `hotspot-install.rsc` | `hotspot-install.src.rsc`, `hotspot-acme-letsencrypt.rsc` et les pages de `HotspotManagerFiles/` | `python3 dev/build-hotspot-install.py` |
 | `routeros-upgrade.rsc` | `routeros-upgrade-step.rsc` | `python3 dev/build-routeros-upgrade.py` |
 
 - `hotspot-acme-letsencrypt.rsc` : partie HTTPS, incluse dans l'installation. Plus proposée seule.

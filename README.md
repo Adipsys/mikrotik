@@ -13,7 +13,7 @@ Installer le portail captif **HotspotManager** sur un routeur MikroTik.
 - Pour l'étape 2, remplir les réglages en haut du fichier. Le résultat est dans le journal (`hminstall:`).
 - Le fichier rempli contient le secret RADIUS : ne pas le diffuser.
 
-Sans le script (non recommandé) : les pages du portail sont dans [`hotspot/`](hotspot/). Y remplacer `hmservername.fr` par
+Sans le script (non recommandé) : les pages du portail sont dans [`HotspotManagerFiles/`](HotspotManagerFiles/). Y remplacer `hmservername.fr` par
 le nom de votre serveur HotspotManager.
 
 **[Tout télécharger (zip)](https://github.com/Adipsys/mikrotik/archive/refs/heads/stable.zip)** ·
@@ -32,7 +32,7 @@ Install the **HotspotManager** captive portal on a MikroTik router.
 - For step 2, fill in the settings at the top of the file. The result is in the log (`hminstall:`).
 - The completed file contains the RADIUS secret: do not share it.
 
-Without the script (not recommended): the portal pages are in [`hotspot/`](hotspot/). Replace `hmservername.fr` in them with
+Without the script (not recommended): the portal pages are in [`HotspotManagerFiles/`](HotspotManagerFiles/). Replace `hmservername.fr` in them with
 the name of your HotspotManager server.
 
 **[Download everything (zip)](https://github.com/Adipsys/mikrotik/archive/refs/heads/stable.zip)** ·
