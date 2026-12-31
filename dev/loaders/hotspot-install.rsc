@@ -37,6 +37,9 @@
 :local coaPort ""
 # Port of HotspotManager that receives the logs (empty: 514)
 :local syslogPort ""
+# Other sites open before the login, separated by commas, without https:// or path: "*.example.com,help.example.org" (empty: none)
+# Each site is added only once. Removing a site from this list does not remove it from the router
+:local walledGarden ""
 
 # ============================================================
 # Download and run
@@ -72,7 +75,7 @@
 :local failed false
 :if ($downloaded = true) do={
     :log info ("loader: " . $name . " downloaded, running it")
-    :global hminstallSettings {"hmServer"=$hmServer; "hmIp"=$hmIp; "radiusSecret"=$radiusSecret; "sendLogs"=$sendLogs; "hsInterface"=$hsInterface; "coaIp"=$coaIp; "macAuth"=$macAuth; "disableServices"=$disableServices; "dnsServers"=$dnsServers; "radiusAuthPort"=$radiusAuthPort; "radiusAcctPort"=$radiusAcctPort; "coaPort"=$coaPort; "syslogPort"=$syslogPort}
+    :global hminstallSettings {"hmServer"=$hmServer; "hmIp"=$hmIp; "radiusSecret"=$radiusSecret; "sendLogs"=$sendLogs; "hsInterface"=$hsInterface; "coaIp"=$coaIp; "macAuth"=$macAuth; "disableServices"=$disableServices; "dnsServers"=$dnsServers; "radiusAuthPort"=$radiusAuthPort; "radiusAcctPort"=$radiusAcctPort; "coaPort"=$coaPort; "syslogPort"=$syslogPort; "walledGarden"=$walledGarden}
     :do { /import file-name=$dst } on-error={ :set failed true }
     # normally already removed by the script: done again in case it could not start
     :set hminstallSettings

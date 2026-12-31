@@ -37,6 +37,9 @@
 :local coaPort ""
 # Port of HotspotManager that receives the logs (empty: 514)
 :local syslogPort ""
+# Other sites open before the login, separated by commas, without https:// or path: "*.example.com,help.example.org" (empty: none)
+# Each site is added only once. Removing a site from this list does not remove it from the router
+:local walledGarden ""
 
 # settings given by the Cloutik loader (dev/loaders/hotspot-install.rsc) replace the ones above.
 # They contain the RADIUS secret: removed from the memory of the router as soon as they are read
@@ -55,6 +58,7 @@
     :if ([:typeof ($hminstallSettings->"radiusAcctPort")] != "nothing") do={ :set radiusAcctPort [:tostr ($hminstallSettings->"radiusAcctPort")] }
     :if ([:typeof ($hminstallSettings->"coaPort")] != "nothing") do={ :set coaPort [:tostr ($hminstallSettings->"coaPort")] }
     :if ([:typeof ($hminstallSettings->"syslogPort")] != "nothing") do={ :set syslogPort [:tostr ($hminstallSettings->"syslogPort")] }
+    :if ([:typeof ($hminstallSettings->"walledGarden")] != "nothing") do={ :set walledGarden [:tostr ($hminstallSettings->"walledGarden")] }
 }
 :set hminstallSettings
 /system script environment remove [find where name="hminstallSettings"]
@@ -87,6 +91,11 @@
     :local portOk ([:len $v] = 0)
     :if ($v ~ "^[0-9]+\$") do={ :if (([:tonum $v] >= 1) && ([:tonum $v] <= 65535)) do={ :set portOk true } }
     :if ($portOk = false) do={ :set bad ($bad, ($portName . " is not a port number: " . $v)) }
+}
+:if ([:len $walledGarden] > 0) do={
+    # one site: letters, digits, dots, dashes and *, with at least two letters or digits together ("*" alone would open everything)
+    :local item "[A-Za-z0-9.*-]*[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9.*-]*"
+    :if (!($walledGarden ~ ("^" . $item . "(," . $item . ")*\$"))) do={ :set bad ($bad, ("walledGarden must be site names separated by commas, without space, https:// or path: " . $walledGarden)) }
 }
 :if ([:len $bad] > 0) do={
     :foreach b in=$bad do={ :put ("hminstall: - " . $b); :log error ("hminstall: - " . $b) }
@@ -402,6 +411,14 @@ $info ("CoA accepted on port " . $coaPort)
 :foreach w in=[/ip hotspot walled-garden ip find where !disabled] do={ :if ([:tostr [/ip hotspot walled-garden ip get $w dst-address]] = $hmIp) do={ :set wgFound true } }
 :if ($wgFound = false) do={ /ip hotspot walled-garden ip add dst-address=$hmIp action=accept comment="HotspotManager" }
 $info ("walled garden: " . $wgHost . " and " . $hmIp)
+:if ([:len $walledGarden] > 0) do={
+    :foreach site in=[:toarray $walledGarden] do={
+        :set wgFound false
+        :foreach w in=[/ip hotspot walled-garden find where !disabled] do={ :if ([:tostr [/ip hotspot walled-garden get $w dst-host]] = [:tostr $site]) do={ :set wgFound true } }
+        :if ($wgFound = false) do={ /ip hotspot walled-garden add dst-host=[:tostr $site] comment="HotspotManager" }
+    }
+    $info ("walled garden, other sites: " . $walledGarden)
+}
 
 # ============================================================
 # User traffic logs

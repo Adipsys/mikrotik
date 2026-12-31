@@ -36,7 +36,7 @@ def fill(text, **values):
 
 script = (ROOT / "hotspot-install.rsc").read_text()
 loader = (ROOT / "dev/loaders/hotspot-install.rsc").read_text()
-block = lambda text: text[text.index("# --- Required"):text.index('\n:local syslogPort ""')]
+block = lambda text: text[text.index("# --- Required"):text.index('\n:local walledGarden ""')]
 assert block(script) == block(loader), "the settings of the loader are not those of the script"
 # CHR has no IP Cloud and cannot get a real certificate
 script = replace_once(script, (
@@ -152,6 +152,8 @@ def errors(r):
     r.case("loader, download impossible", fill(web_loader.replace(web, web + "/missing"), **SETTINGS), "could not be downloaded, nothing was changed")
     r.case("wrong server name", fill(script, **{**SETTINGS, "hmServer": "zz-nope.example.com"}), STOP)
     r.case("wrong port for the logs", fill(web_loader, **SETTINGS, syslogPort="99999"), "syslogPort is not a port number")
+    for value in ("*", "https://zz.example.com", "*.zz.example.com, zz.example.org", "zz.example.com,"):
+        r.case(f"wrong walled garden: {value}", fill(web_loader, **SETTINGS, walledGarden=value), "walledGarden must be site names")
     # logs: port 514 unless another one is given, also on a router already configured
     for title, port, values, same in (("logs, default port", "514", {}, False), ("logs, port 537", "537", {"syslogPort": "537"}, False),
                                       ("logs, port 537 again", "537", {"syslogPort": "537"}, True)):
@@ -160,6 +162,16 @@ def errors(r):
         if set_port != port:
             failures.append(title)
             print(f"FAILED logs sent to port {set_port}")
+
+
+    sites = lambda: r.run(":foreach w in=[/ip hotspot walled-garden find where !dynamic] do={ :put [/ip hotspot walled-garden get $w dst-host] }").split()
+    old, values = sites(), {"sendLogs": "yes", "syslogPort": "537"}
+    r.case("other sites open before the login", fill(web_loader, **SETTINGS, **values, walledGarden="*.zz.example.com,zz.example.org"), DONE, same=False, backup=True)
+    r.case("same sites again, one more", fill(web_loader, **SETTINGS, **values, walledGarden="zz.example.org,*zztest*,*.zz.example.com"), DONE, same=False, backup=True)
+    if sites() != old + ["*.zz.example.com", "zz.example.org", "*zztest*"]:
+        failures.append(f"walled garden: {sites()}")
+        print("FAILED walled garden:", sites())
+    r.case("no site given, nothing removed", fill(web_loader, **SETTINGS, **values), DONE, backup=True)
 
 
 def network(r):
