@@ -35,6 +35,8 @@
 :local radiusAuthPort ""
 :local radiusAcctPort ""
 :local coaPort ""
+# Port of HotspotManager that receives the logs (empty: 514)
+:local syslogPort ""
 
 # ============================================================
 # Download and run
@@ -70,7 +72,7 @@
 :local failed false
 :if ($downloaded = true) do={
     :log info ("loader: " . $name . " downloaded, running it")
-    :global hminstallSettings {"hmServer"=$hmServer; "hmIp"=$hmIp; "radiusSecret"=$radiusSecret; "sendLogs"=$sendLogs; "hsInterface"=$hsInterface; "coaIp"=$coaIp; "macAuth"=$macAuth; "disableServices"=$disableServices; "dnsServers"=$dnsServers; "radiusAuthPort"=$radiusAuthPort; "radiusAcctPort"=$radiusAcctPort; "coaPort"=$coaPort}
+    :global hminstallSettings {"hmServer"=$hmServer; "hmIp"=$hmIp; "radiusSecret"=$radiusSecret; "sendLogs"=$sendLogs; "hsInterface"=$hsInterface; "coaIp"=$coaIp; "macAuth"=$macAuth; "disableServices"=$disableServices; "dnsServers"=$dnsServers; "radiusAuthPort"=$radiusAuthPort; "radiusAcctPort"=$radiusAcctPort; "coaPort"=$coaPort; "syslogPort"=$syslogPort}
     :do { /import file-name=$dst } on-error={ :set failed true }
     # normally already removed by the script: done again in case it could not start
     :set hminstallSettings

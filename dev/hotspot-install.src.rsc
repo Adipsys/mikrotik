@@ -30,6 +30,8 @@
 :local radiusAuthPort ""
 :local radiusAcctPort ""
 :local coaPort ""
+# Port of HotspotManager that receives the logs (empty: 514)
+:local syslogPort ""
 
 # settings given by the Cloutik loader (dev/loaders/hotspot-install.rsc) replace the ones above.
 # They contain the RADIUS secret: removed from the memory of the router as soon as they are read
@@ -47,6 +49,7 @@
     :if ([:typeof ($hminstallSettings->"radiusAuthPort")] != "nothing") do={ :set radiusAuthPort [:tostr ($hminstallSettings->"radiusAuthPort")] }
     :if ([:typeof ($hminstallSettings->"radiusAcctPort")] != "nothing") do={ :set radiusAcctPort [:tostr ($hminstallSettings->"radiusAcctPort")] }
     :if ([:typeof ($hminstallSettings->"coaPort")] != "nothing") do={ :set coaPort [:tostr ($hminstallSettings->"coaPort")] }
+    :if ([:typeof ($hminstallSettings->"syslogPort")] != "nothing") do={ :set syslogPort [:tostr ($hminstallSettings->"syslogPort")] }
 }
 :set hminstallSettings
 /system script environment remove [find where name="hminstallSettings"]
@@ -75,7 +78,7 @@
 :if ([:len $coaIp] > 0) do={
     :if (!($coaIp ~ $ipFormat) || ([:typeof [:toip $coaIp]] != "ip")) do={ :set bad ($bad, ("coaIp is not an IP address: " . $coaIp)) }
 }
-:foreach portName,v in={"radiusAuthPort"=$radiusAuthPort; "radiusAcctPort"=$radiusAcctPort; "coaPort"=$coaPort} do={
+:foreach portName,v in={"radiusAuthPort"=$radiusAuthPort; "radiusAcctPort"=$radiusAcctPort; "coaPort"=$coaPort; "syslogPort"=$syslogPort} do={
     :local portOk ([:len $v] = 0)
     :if ($v ~ "^[0-9]+\$") do={ :if (([:tonum $v] >= 1) && ([:tonum $v] <= 65535)) do={ :set portOk true } }
     :if ($portOk = false) do={ :set bad ($bad, ($portName . " is not a port number: " . $v)) }
@@ -377,11 +380,12 @@ $info ("walled garden: " . $wgHost . " and " . $hmIp)
 # ============================================================
 
 :if ($sendLogs = "yes") do={
+    :if ([:len $syslogPort] = 0) do={ :set syslogPort "514" }
     :local la [/system logging action find where name="LogHM"]
     :if ([:len $la] = 0) do={
-        /system logging action add name=LogHM target=remote remote=$hmIp remote-port=514 remote-log-format=syslog syslog-facility=local0
+        /system logging action add name=LogHM target=remote remote=$hmIp remote-port=[:tonum $syslogPort] remote-log-format=syslog syslog-facility=local0
     } else={
-        /system logging action set $la target=remote remote=$hmIp remote-port=514 remote-log-format=syslog syslog-facility=local0
+        /system logging action set $la target=remote remote=$hmIp remote-port=[:tonum $syslogPort] remote-log-format=syslog syslog-facility=local0
     }
     :local rules [/system logging find where action="LogHM"]
     :if ([:len $rules] = 0) do={ /system logging add action=LogHM topics=firewall prefix=$ident } else={ /system logging set $rules topics=firewall prefix=$ident disabled=no }

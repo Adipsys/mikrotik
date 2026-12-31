@@ -36,7 +36,7 @@ def fill(text, **values):
 
 script = (ROOT / "hotspot-install.rsc").read_text()
 loader = (ROOT / "dev/loaders/hotspot-install.rsc").read_text()
-block = lambda text: text[text.index("# --- Required"):text.index('\n:local coaPort ""')]
+block = lambda text: text[text.index("# --- Required"):text.index('\n:local syslogPort ""')]
 assert block(script) == block(loader), "the settings of the loader are not those of the script"
 # CHR has no IP Cloud and cannot get a real certificate
 script = replace_once(script, (
@@ -151,6 +151,15 @@ def errors(r):
     r.run("/certificate settings set builtin-trust-store=default")
     r.case("loader, download impossible", fill(web_loader.replace(web, web + "/missing"), **SETTINGS), "could not be downloaded, nothing was changed")
     r.case("wrong server name", fill(script, **{**SETTINGS, "hmServer": "zz-nope.example.com"}), STOP)
+    r.case("wrong port for the logs", fill(web_loader, **SETTINGS, syslogPort="99999"), "syslogPort is not a port number")
+    # logs: port 514 unless another one is given, also on a router already configured
+    for title, port, values, same in (("logs, default port", "514", {}, False), ("logs, port 537", "537", {"syslogPort": "537"}, False),
+                                      ("logs, port 537 again", "537", {"syslogPort": "537"}, True)):
+        r.case(title, fill(web_loader, **SETTINGS, sendLogs="yes", **values), DONE, same=same, backup=True)
+        set_port = r.run(':put [/system logging action get [find where name="LogHM"] remote-port]').strip()
+        if set_port != port:
+            failures.append(title)
+            print(f"FAILED logs sent to port {set_port}")
 
 
 def network(r):
