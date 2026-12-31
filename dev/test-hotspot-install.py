@@ -164,6 +164,19 @@ def network(r):
            after="/ip dhcp-client set [find] use-peer-dns=yes; /ip dns set servers=1.1.1.1")
     r.case("no route", hand, "Network unreachable", before="/ip dhcp-client set [find] add-default-route=no; :delay 2s",
            after="/ip dhcp-client set [find] add-default-route=yes; :delay 2s")
+    r.case("wrong value for disableServices", fill(web_loader, **SETTINGS, disableServices="maybe"), "disableServices must be yes or no")
+    # administration services: only a warning by default, turned off on request, WinBox and WebFig never
+    services = lambda: set(r.run(":foreach s in=[/ip service find where !disabled && !dynamic] do={ :put [/ip service get $s name] }").split())
+    closed, before = {"telnet", "ssh", "ftp", "api", "api-ssl"}, services()
+    assert closed | {"winbox", "www"} <= before, before
+    r.case("services: a warning only", hand, "services open on the router: ", same=False, backup=True)
+    if services() != before:
+        failures.append("services changed without being asked")
+    off = fill(web_loader, **SETTINGS, disableServices="yes")
+    r.case("services turned off", off, "services turned off: ", same=False, backup=True)
+    if services() != before - closed:
+        failures.append(f"services left on: {sorted(services())}")
+    r.case("services already off", off, DONE, backup=True)
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):

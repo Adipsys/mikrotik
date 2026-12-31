@@ -25,6 +25,9 @@
 :local coaIp ""
 # Authentication by MAC address: keep (not changed), yes or no
 :local macAuth "keep"
+# Turn off telnet, ssh, ftp, api and api-ssl on the router: yes or no (no: only a warning). WinBox and WebFig are not changed.
+# Do not use yes if the router is managed through one of these services
+:local disableServices "no"
 # DNS servers, for example DNS Protect: "1.2.3.4,5.6.7.8" (empty: not changed)
 :local dnsServers ""
 # RADIUS and CoA ports, the same as in HotspotManager
@@ -67,7 +70,7 @@
 :local failed false
 :if ($downloaded = true) do={
     :log info ("loader: " . $name . " downloaded, running it")
-    :global hminstallSettings {"hmServer"=$hmServer; "hmIp"=$hmIp; "radiusSecret"=$radiusSecret; "sendLogs"=$sendLogs; "hsInterface"=$hsInterface; "coaIp"=$coaIp; "macAuth"=$macAuth; "dnsServers"=$dnsServers; "radiusAuthPort"=$radiusAuthPort; "radiusAcctPort"=$radiusAcctPort; "coaPort"=$coaPort}
+    :global hminstallSettings {"hmServer"=$hmServer; "hmIp"=$hmIp; "radiusSecret"=$radiusSecret; "sendLogs"=$sendLogs; "hsInterface"=$hsInterface; "coaIp"=$coaIp; "macAuth"=$macAuth; "disableServices"=$disableServices; "dnsServers"=$dnsServers; "radiusAuthPort"=$radiusAuthPort; "radiusAcctPort"=$radiusAcctPort; "coaPort"=$coaPort}
     :do { /import file-name=$dst } on-error={ :set failed true }
     # normally already removed by the script: done again in case it could not start
     :set hminstallSettings

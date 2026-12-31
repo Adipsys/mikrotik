@@ -25,6 +25,9 @@
 :local coaIp ""
 # Authentication by MAC address: keep (not changed), yes or no
 :local macAuth "keep"
+# Turn off telnet, ssh, ftp, api and api-ssl on the router: yes or no (no: only a warning). WinBox and WebFig are not changed.
+# Do not use yes if the router is managed through one of these services
+:local disableServices "no"
 # DNS servers, for example DNS Protect: "1.2.3.4,5.6.7.8" (empty: not changed)
 :local dnsServers ""
 # RADIUS and CoA ports, the same as in HotspotManager
@@ -44,6 +47,7 @@
     :if ([:typeof ($hminstallSettings->"hsInterface")] != "nothing") do={ :set hsInterface [:tostr ($hminstallSettings->"hsInterface")] }
     :if ([:typeof ($hminstallSettings->"coaIp")] != "nothing") do={ :set coaIp [:tostr ($hminstallSettings->"coaIp")] }
     :if ([:typeof ($hminstallSettings->"macAuth")] != "nothing") do={ :set macAuth [:tostr ($hminstallSettings->"macAuth")] }
+    :if ([:typeof ($hminstallSettings->"disableServices")] != "nothing") do={ :set disableServices [:tostr ($hminstallSettings->"disableServices")] }
     :if ([:typeof ($hminstallSettings->"dnsServers")] != "nothing") do={ :set dnsServers [:tostr ($hminstallSettings->"dnsServers")] }
     :if ([:typeof ($hminstallSettings->"radiusAuthPort")] != "nothing") do={ :set radiusAuthPort [:tostr ($hminstallSettings->"radiusAuthPort")] }
     :if ([:typeof ($hminstallSettings->"radiusAcctPort")] != "nothing") do={ :set radiusAcctPort [:tostr ($hminstallSettings->"radiusAcctPort")] }
@@ -72,6 +76,7 @@
 :if (([:len $radiusSecret] = 0) || ($radiusSecret = "CHANGE-ME")) do={ :set bad ($bad, "radiusSecret is missing (RADIUS secret)") }
 :if (($sendLogs != "yes") && ($sendLogs != "no")) do={ :set bad ($bad, "sendLogs must be yes or no") }
 :if (($macAuth != "keep") && ($macAuth != "yes") && ($macAuth != "no")) do={ :set bad ($bad, "macAuth must be keep, yes or no") }
+:if (($disableServices != "yes") && ($disableServices != "no")) do={ :set bad ($bad, "disableServices must be yes or no") }
 :if ([:len $coaIp] > 0) do={
     :if (!($coaIp ~ $ipFormat) || ([:typeof [:toip $coaIp]] != "ip")) do={ :set bad ($bad, ("coaIp is not an IP address: " . $coaIp)) }
 }
@@ -914,6 +919,21 @@ $info ("walled garden: " . $wgHost . " and " . $hmIp)
 :if ($acmeErrors > 0) do={
     :set problems ($problems + 1)
     $warn ("automatic portal detection (DHCP option 114, api.json): " . $acmeErrors . " error(s), read the acme: messages in the log")
+}
+
+# ============================================================
+# Administration services
+# ============================================================
+
+:local openServices ""
+:foreach s in=[/ip service find where name~"^(telnet|ssh|ftp|api|api-ssl)\$" && !disabled && !dynamic] do={
+    :set openServices ($openServices . " " . [/ip service get $s name])
+    :if ($disableServices = "yes") do={ /ip service disable $s }
+}
+:if ([:len $openServices] > 0) do={
+    :if ($disableServices = "yes") do={ $info ("services turned off:" . $openServices) } else={
+        $warn ("services open on the router:" . $openServices . ", turn them off if they are not used (disableServices)")
+    }
 }
 
 # ============================================================
