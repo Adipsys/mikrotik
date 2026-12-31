@@ -164,6 +164,24 @@ def errors(r):
             print(f"FAILED logs sent to port {set_port}")
 
 
+    # logs already sent to HotspotManager by an action with another name: used as it is, never a second one
+    rules = lambda: r.run(':foreach l in=[/system logging find where action~"LogHM" && !disabled] do={ :put [/system logging get $l action] }').split()
+    clean = '/system logging remove [find where action~"LogHM"]; /system logging action remove [find where name~"LogHM"]; :delay 1s'
+    other = "/system logging action add name=LogHMzz target=remote remote={} remote-port=514; /system logging add topics=firewall action=LogHMzz; :delay 1s"
+    logs = fill(web_loader, **SETTINGS, sendLogs="yes")
+    for title, before, wanted in (("logs, action with another name", clean + "; " + other.format("192.0.2.10"), ["LogHMzz"]),
+                                  ("logs already sent twice", clean + "; " + other.format("192.0.2.10") + "; /system logging action add name=LogHM target=remote remote=192.0.2.10; "
+                                   "/system logging add topics=firewall action=LogHM", ["LogHM"]),
+                                  ("logs also sent to another server", clean + "; " + other.format("192.0.2.99"), ["LogHMzz", "LogHM"])):
+        out = r.run(before + '; :put "prepared"')
+        assert "prepared" in out, out
+        r.case(title, logs, "traffic logs sent to 192.0.2.10:514", same=False, backup=True)
+        if rules() != wanted:
+            failures.append(title)
+            print("FAILED logging rules:", rules())
+        r.case(title + ", again", logs, DONE, backup=True)
+    r.run(clean)
+    r.case("logs, port 537 on a clean router", fill(web_loader, **SETTINGS, sendLogs="yes", syslogPort="537"), "traffic logs sent to 192.0.2.10:537", same=False, backup=True)
     sites = lambda: r.run(":foreach w in=[/ip hotspot walled-garden find where !dynamic] do={ :put [/ip hotspot walled-garden get $w dst-host] }").split()
     old, values = sites(), {"sendLogs": "yes", "syslogPort": "537"}
     r.case("other sites open before the login", fill(web_loader, **SETTINGS, **values, walledGarden="*.zz.example.com,zz.example.org"), DONE, same=False, backup=True)

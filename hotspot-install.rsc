@@ -426,17 +426,42 @@ $info ("walled garden: " . $wgHost . " and " . $hmIp)
 
 :if ($sendLogs = "yes") do={
     :if ([:len $syslogPort] = 0) do={ :set syslogPort "514" }
+    # $1 = logging rule, $2 = HotspotManager address. Returns the action if the rule sends the firewall logs there, or ""
+    :local hmAction do={
+        :local rule [/system logging get $1]
+        :if ([:typeof [:find [:tostr ($rule->"topics")] "firewall"]] = "nil") do={ :return "" }
+        :foreach a in=[/system logging action find where target=remote] do={
+            :local action [/system logging action get $a]
+            :if ((($action->"name") = [:tostr ($rule->"action")]) && ([:tostr ($action->"remote")] = $2)) do={ :return $a }
+        }
+        :return ""
+    }
     :local la [/system logging action find where name="LogHM"]
+    # an existing action with another name is used: a second one would send every line twice
+    :if ([:len $la] = 0) do={
+        :foreach l in=[/system logging find where !disabled] do={
+            :local a [$hmAction $l $hmIp]
+            :if (([:len $la] = 0) && ([:len $a] > 0)) do={ :set la $a }
+        }
+    }
+    :local logName "LogHM"
+    :foreach a in=$la do={ :set logName [/system logging action get $a name] }
     :if ([:len $la] = 0) do={
         /system logging action add name=LogHM target=remote remote=$hmIp remote-port=[:tonum $syslogPort] remote-log-format=syslog syslog-facility=local0
     } else={
         /system logging action set $la target=remote remote=$hmIp remote-port=[:tonum $syslogPort] remote-log-format=syslog syslog-facility=local0
     }
-    :local rules [/system logging find where action="LogHM"]
-    :if ([:len $rules] = 0) do={ /system logging add action=LogHM topics=firewall prefix=$ident } else={ /system logging set $rules topics=firewall prefix=$ident disabled=no }
+    :local rules [/system logging find where action=$logName]
+    :if ([:len $rules] = 0) do={ /system logging add action=$logName topics=firewall prefix=$ident } else={ /system logging set $rules topics=firewall prefix=$ident disabled=no }
+    :foreach l in=[/system logging find where !disabled && action!=$logName] do={
+        :local a [$hmAction $l $hmIp]
+        :if ([:len $a] > 0) do={
+            :if ([:tostr [/system logging action get $a remote-port]] = $syslogPort) do={ /system logging disable $l; $info ("logs sent twice: the rule using " . [/system logging action get $a name] . " is turned off") }
+        }
+    }
     :local nats [/ip firewall nat find where chain="pre-hotspot" && action=log]
     :if ([:len $nats] = 0) do={ /ip firewall nat add chain=pre-hotspot action=log comment="HotspotManager" } else={ /ip firewall nat enable $nats }
-    $info ("traffic logs sent to " . $hmIp . ":514")
+    $info ("traffic logs sent to " . $hmIp . ":" . $syslogPort . " (" . $logName . ")")
 }
 
 # ============================================================
