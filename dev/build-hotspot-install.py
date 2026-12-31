@@ -13,6 +13,7 @@ ACME = ROOT / "dev" / "hotspot-acme-letsencrypt.rsc"
 OUT = ROOT / "hotspot-install.rsc"
 PAGES = ["login.html", "rlogin.html", "redirect.html", "logout.html", "status.html", "alogin.html", "error.html", "api.json"]
 PLACEHOLDER = "hmservername.fr"
+CHECKS = "# Checks: nothing is changed before they all pass\n"
 
 ros_string = import_module("build-routeros-upgrade").ros_string
 
@@ -45,8 +46,14 @@ def main() -> None:
         "# It can be run again safely. Messages: router log, prefix \"hminstall:\" (\"acme:\" for HTTPS)",
         "",
     ])
-    OUT.write_text(header + body + "}\n", encoding="utf-8")
-    print(f"{OUT.name}: {OUT.stat().st_size} bytes")
+    # comments and indentation are kept for the settings only: a router refuses a script over 64 KB through its API
+    settings, checks = body.split(CHECKS, 1)
+    text = header + settings + "# The commented source is in dev/hotspot-install.src.rsc\n" + "\n".join(line.strip() for line in code(checks).splitlines()) + "\n}\n"
+    size = len(text.encode("utf-8"))
+    if size > 64000:
+        raise SystemExit(f"{OUT.name}: {size} bytes, 64000 at most")
+    OUT.write_text(text, encoding="utf-8")
+    print(f"{OUT.name}: {size} bytes")
 
 
 if __name__ == "__main__":

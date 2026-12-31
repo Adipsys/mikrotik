@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test hotspot-install.rsc and its loader on three throwaway MikroTik CHR (Docker). About two minutes, Internet access needed.
+"""Test hotspot-install.rsc and its two loaders on three throwaway MikroTik CHR (Docker). About four minutes, Internet access needed.
 
 Usage: python3 dev/test-hotspot-install.py [RouterOS version]
 
@@ -36,8 +36,11 @@ def fill(text, **values):
 
 script = (ROOT / "hotspot-install.rsc").read_text()
 loader = (ROOT / "dev/loaders/hotspot-install.rsc").read_text()
+general_loader = (ROOT / "dev/loaders/hotspot-compliance.rsc").read_text()
 block = lambda text: text[text.index("# --- Required"):text.index('\n:local walledGarden ""')]
 assert block(script) == block(loader), "the settings of the loader are not those of the script"
+download = lambda text: re.sub(r'(?m)^ *:global hminstallSettings \{.*$', "", text[text.index("# Download and run"):])
+assert download(loader) == download(general_loader), "the two loaders do not download the script in the same way"
 # CHR has no IP Cloud and cannot get a real certificate
 script = replace_once(script, (
     (":set fqdn [/ip cloud get dns-name]", f':set fqdn "{FQDN}"'), ("/ip cloud force-update", ""),
@@ -138,6 +141,7 @@ def nominal(r):
 
 def errors(r):
     r.setup()
+    r.case("general mode, no hotspot", web_general, "no active HotspotManager hotspot on this router, nothing was changed")
     r.case("loader without settings", web_loader, "3 setting(s) to correct")
     r.case("real download from GitHub, without settings", loader, "setting(s) to correct")
     # routers upgraded from an old version do not always trust the built-in authorities: allowed for the download, then put back
@@ -192,6 +196,48 @@ def errors(r):
     r.case("no site given, nothing removed", fill(web_loader, **SETTINGS, **values), DONE, backup=True)
 
 
+def general(r):
+    """General mode, on a router already installed by network()."""
+    portal = "https://{}/hotspot.php?login_url=\\$(link-login-only)"
+    r.case("general mode, nothing to change", web_general, DONE, backup=True)
+    # own RADIUS, CoA, logs, DNS and login methods: never changed
+    r.run('/radius set [find] secret=zzOther address=192.0.2.77; /radius incoming set accept=no; /ip dns set servers=1.0.0.1; /ip hotspot user profile set [find where default=yes] shared-users=3; '
+          '/ip hotspot profile set [find where name="HotspotManager"] login-by=http-pap,https,cookie; /system logging action add name=zz target=remote remote=192.0.2.88; /system logging add topics=firewall action=zz; '
+          '/ip hotspot walled-garden remove [find where !dynamic]; :delay 1s')
+    r.case("general mode, own settings kept", web_general, "WARNING CoA is off", backup=True)
+    # what is damaged is put right: page, HTTPS, fasttrack, clock
+    r.run('/ip hotspot profile set [find where name="HotspotManager"] login-by=http-pap ssl-certificate=none dns-name=""; /ip firewall filter enable [find where action=fasttrack-connection && !dynamic]; '
+          '/system ntp client set enabled=no; /file set [find where name="HotspotManagerFiles/login.html"] contents="zz"; :delay 1s')
+    r.case("general mode, repair", web_general, "login.html fixed", same=False, backup=True)
+    config = "\n".join(r.config())
+    page = lambda name: r.run(f':put [/file get [find where name="{name}"] contents]')
+    fasttrack = r.run(":put [/ip firewall filter get [find where action=fasttrack-connection && !dynamic] disabled]").strip()
+    if f"dns-name={FQDN}" not in config or "https" not in config or fasttrack != "true" or "set enabled=yes" not in config or f"https://{HM}/hotspot.php" not in page("HotspotManagerFiles/login.html"):
+        failures.append("general mode, repair incomplete")
+        print("FAILED repair incomplete, fasttrack disabled:", fasttrack)
+    # second HotspotManager hotspot with another server, and the portal of somebody else
+    for i, (folder, text) in enumerate((("zzhm", portal.format("www.example.com")), ("zzother", "https://portal.example.org/")), 2):
+        r.run(f'/interface bridge add name=br{i}; /ip address add address=10.5.{i}.1/24 interface=br{i}; /ip pool add name=p{i} ranges=10.5.{i}.2-10.5.{i}.9; '
+              f'/ip dhcp-server network add address=10.5.{i}.0/24; /ip dhcp-server add name=dhcp{i} interface=br{i} address-pool=p{i} disabled=no; '
+              f'/ip hotspot profile add name={folder} html-directory={folder} login-by=http-pap; /ip hotspot add name={folder} interface=br{i} profile={folder} disabled=no; :delay 2s; '
+              f':do {{ /file remove [find where name="{folder}/login.html"] }} on-error={{}}; /file add name="{folder}/login.html" contents="{text}"; :delay 1s')
+    other = page("zzother/login.html")
+    r.case("general mode, two HotspotManager hotspots", web_general, "general mode, server example.com;www.example.com, 2 hotspot(s)", same=False, backup=True)
+    profiles = r.run(':foreach p in=[/ip hotspot profile find] do={ :put ([/ip hotspot profile get $p name] . " " . [:tostr [/ip hotspot profile get $p login-by]]) }').splitlines()
+    state = {line.split()[0]: "https" in line for line in profiles if line.strip()}
+    if not (state["HotspotManager"] and state["zzhm"] and not state["zzother"] and page("zzother/login.html") == other
+            and "https://www.example.com/hotspot.php" in page("zzhm/login.html") and f"https://{HM}/hotspot.php" in page("HotspotManagerFiles/login.html")):
+        failures.append("general mode, two hotspots: wrong result")
+        print("FAILED two hotspots:", state)
+    r.case("general mode, two hotspots again", web_general, DONE, backup=True)
+    r.run("/radius remove [find]")
+    r.case("general mode, no RADIUS server", web_general, "FINISHED WITH 1 PROBLEM(S)", backup=True)
+    r.run(f'/file set [find where name="zzhm/login.html"] contents="{portal.format("wrong_name")}"; :delay 1s')
+    r.case("general mode, server name not readable", web_general, "server name not found in zzhm/login.html, nothing was changed")
+    r.run("/ip hotspot disable [find where name!=zzother]")
+    r.case("general mode, only the portal of somebody else", web_general, "no active HotspotManager hotspot")
+
+
 def network(r):
     r.setup()
     dns = "/ip dns static add name={} address=192.0.2.1"
@@ -221,6 +267,7 @@ def network(r):
     if services() != before - closed:
         failures.append(f"services left on: {sorted(services())}")
     r.case("services already off", off, DONE, backup=True)
+    general(r)
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -240,6 +287,7 @@ with tempfile.TemporaryDirectory() as folder:
         web = f"http://{host}:{server.server_port}"
         # the local version is tested, not the one online
         web_loader = replace_once(loader, (("https://raw.githubusercontent.com/Adipsys/mikrotik/stable", web), ("check-certificate=yes", "check-certificate=no")))
+        web_general = replace_once(general_loader, (("https://raw.githubusercontent.com/Adipsys/mikrotik/stable", web), ("check-certificate=yes", "check-certificate=no")))
         with ThreadPoolExecutor() as pool:
             for job in [pool.submit(job, router) for job, router in zip((nominal, errors, network), routers)]:
                 job.result()

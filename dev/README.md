@@ -13,5 +13,8 @@ Les deux scripts de la racine sont générés, ne pas les modifier à la main :
 - `hotspot-acme-letsencrypt.rsc` : partie HTTPS, incluse dans l'installation. Plus proposée seule.
 - `loaders/` : à coller une fois dans une tâche Cloutik. Ils téléchargent la dernière version du script sur `stable` et la
   lancent. Celui de l'installation contient les réglages à remplir : une tâche par serveur HotspotManager.
-- `test-hotspot-install.py` : teste l'installation et son chargeur sur des routeurs virtuels (Docker). À lancer avant chaque
+- `loaders/hotspot-compliance.rsc` : remet en conformité un routeur qui a déjà un hotspot HotspotManager, sans réglage ni secret
+  (mode général de `hotspot-install.rsc`). Pages, HTTPS, option DHCP 114, heure et fasttrack seulement ; ne change ni RADIUS,
+  ni CoA, ni logs, ni méthodes de connexion, ni DNS.
+- `test-hotspot-install.py` : teste l'installation et ses deux chargeurs sur des routeurs virtuels (Docker). À lancer avant chaque
   push.
