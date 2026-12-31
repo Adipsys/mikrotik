@@ -244,8 +244,8 @@ $info ("backup saved: " . $bk . ".backup / .rsc")
 # ============================================================
 
 :if ([:len $dir] = 0) do={
-    :set dir "hotspot"
-    :if ([:len [/file find where name="flash"]] > 0) do={ :set dir "flash/hotspot" }
+    :set dir "HotspotManagerFiles"
+    :if ([:len [/file find where name="flash"]] > 0) do={ :set dir "flash/HotspotManagerFiles" }
 }
 # $1 = file, $2 = contents. Returns "ok" (already right), "fixed" (the old one is kept as .bak), "created" or "error"
 :local putFile do={

@@ -111,7 +111,7 @@ def nominal(r):
     r.setup()
     r.case("installation with the loader", fill(web_loader, **SETTINGS), DONE, same=False, backup=True)
     config = "\n".join(r.config())
-    for wanted in (f"secret={SECRET}", "address=192.0.2.10", "idle-timeout=none", f"dns-name={FQDN}"):
+    for wanted in (f"secret={SECRET}", "address=192.0.2.10", "idle-timeout=none", "html-directory=HotspotManagerFiles", f"dns-name={FQDN}"):
         if wanted not in config:
             failures.append(wanted)
             print("FAILED not in the configuration:", wanted)
@@ -128,6 +128,15 @@ def errors(r):
     r.setup()
     r.case("loader without settings", web_loader, "3 setting(s) to correct")
     r.case("real download from GitHub, without settings", loader, "setting(s) to correct")
+    # routers upgraded from an old version do not always trust the built-in authorities: allowed for the download, then put back
+    for value in ("untrusted", "mqtt,dns"):
+        r.run(f"/certificate settings set builtin-trust-store={value}")
+        r.case(f"real download, built-in authorities: {value}", loader, "setting(s) to correct")
+        kept = r.run(":put [:tostr [/certificate settings get builtin-trust-store]]").strip()
+        if kept != value:
+            failures.append(f"trust store {value}")
+            print(f"FAILED trust store not put back: {kept}")
+    r.run("/certificate settings set builtin-trust-store=default")
     r.case("loader, download impossible", fill(web_loader.replace(web, web + "/missing"), **SETTINGS), "could not be downloaded, nothing was changed")
     r.case("wrong server name", fill(script, **{**SETTINGS, "hmServer": "zz-nope.example.com"}), STOP)
 

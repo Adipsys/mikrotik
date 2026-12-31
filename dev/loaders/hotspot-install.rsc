@@ -40,13 +40,30 @@
 :local name "hotspot-install.rsc"
 :local url ("https://raw.githubusercontent.com/Adipsys/mikrotik/stable/" . $name)
 :local dst ("loader-" . $name)
-:if ([:pick [/system resource get version] 0 2] = "6.") do={
-    :log error "loader: RouterOS 7.23 minimum, run routeros-upgrade.rsc first"
-    :error "loader: RouterOS 7.23 minimum, run routeros-upgrade.rsc first"
+:local ver [/system resource get version]
+:local d1 [:find $ver "."]
+:local minor ""
+:local pos ($d1 + 1)
+:while ([:pick $ver $pos] ~ "^[0-9]\$") do={ :set minor ($minor . [:pick $ver $pos]); :set pos ($pos + 1) }
+:local major [:tonum [:pick $ver 0 $d1]]
+:if (($major < 7) || (($major = 7) && ([:tonum $minor] < 23))) do={
+    :log error ("loader: RouterOS 7.23 minimum, this router runs " . $ver . ": run routeros-upgrade.rsc first")
+    :error ("loader: RouterOS 7.23 minimum, this router runs " . $ver)
 }
 :do { /file remove [find where name=$dst] } on-error={}
+# The certificate of GitHub is always checked. Some routers do not trust the authorities built in RouterOS (often after an
+# upgrade): they are allowed for this download only, then the setting is put back.
+# Built with :parse because old RouterOS versions do not know this setting and must still get the message about the version
+:local trust [[:parse ":return [:tostr [/certificate settings get builtin-trust-store]]"]]
+:local setTrust [:parse "/certificate settings set builtin-trust-store=\$1"]
+:local trusted ($trust ~ "default|all|fetch")
+:if ($trusted = false) do={
+    :log info "loader: built-in certificate authorities allowed for the download"
+    :if ($trust = "untrusted") do={ $setTrust "fetch" } else={ $setTrust ($trust . ",fetch") }
+}
 :local downloaded false
 :do { /tool fetch url=$url dst-path=$dst check-certificate=yes; :set downloaded true } on-error={}
+:if ($trusted = false) do={ $setTrust $trust }
 :local failed false
 :if ($downloaded = true) do={
     :log info ("loader: " . $name . " downloaded, running it")
@@ -58,7 +75,7 @@
 }
 :do { /file remove [find where name=$dst] } on-error={}
 :if ($downloaded = false) do={
-    :log error ("loader: " . $name . " could not be downloaded, nothing was changed: check the Internet access, the DNS and the clock of the router")
+    :log error ("loader: " . $name . " could not be downloaded, nothing was changed: the cause is in the log just above")
     :error ("loader: " . $name . " could not be downloaded, nothing was changed")
 }
 :if ($failed = true) do={
