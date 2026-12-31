@@ -220,9 +220,33 @@ $info ("started on RouterOS " . $ver . ", server " . $hmServer . " (" . $hmIp . 
         :if ([:len $n] = 1) do={ :if ([:tonum [/file get [:pick $n 0] size]] > 0) do={ :set saved true } }
         :if ($saved = false) do={ :delay 500ms; :set i ($i + 1) }
     }
-    :if ($saved = false) do={ $stop ("backup " . $bk . $ext . " could not be saved, nothing was changed (free space? old before-hminstall files?)") }
+    # an incomplete backup must not count as the previous one next time
+    :if ($saved = false) do={ :do { /file remove [find where name~("^" . $bk . "\\.(backup|rsc)\$")] } on-error={}; $stop ("backup " . $bk . $ext . " could not be saved, nothing was changed (free space? old before-hminstall files?)") }
 }
 $info ("backup saved: " . $bk . ".backup / .rsc")
+# only this backup and the previous one are kept. Files with any other name are never touched
+:local bkFiles [/file find where name~"^(flash/)?before-hminstall-[0-9-]+\\.(backup|rsc)\$"]
+# $1 = file name. Returns its date and time as a number: RouterOS cannot tell which of two strings is the greater
+:local bkDate do={
+    :local digits "0"
+    :for i from=0 to=([:len $1] - 1) do={ :local c [:pick $1 $i]; :if ($c ~ "^[0-9]\$") do={ :set digits ($digits . $c) } }
+    :return [:tonum $digits]
+}
+:local bkNew [$bkDate $bk]
+:local bkPrevious 0
+:foreach f in=$bkFiles do={
+    :local d [$bkDate [/file get $f name]]
+    :if (($d != $bkNew) && ($d > $bkPrevious)) do={ :set bkPrevious $d }
+}
+:local bkRemoved 0
+:foreach f in=$bkFiles do={
+    :local n [/file get $f name]
+    :local d [$bkDate $n]
+    :if (($d != $bkNew) && ($d != $bkPrevious)) do={
+        :do { /file remove $f; :set bkRemoved ($bkRemoved + 1) } on-error={ $warn ("old backup " . $n . " could not be removed") }
+    }
+}
+:if ($bkRemoved > 0) do={ $info ("old backups removed: " . $bkRemoved . " file(s), the previous one is kept") }
 
 # ============================================================
 # Clock and DNS

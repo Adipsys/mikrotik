@@ -76,12 +76,14 @@ class Router:
         # keymat-provider: added or removed by RouterOS on its own
         return [l for l in text.splitlines() if not l.startswith("#") and "keymat-provider" not in l and "qkd" not in l]
 
+    def backups(self):
+        return set(self.run(':foreach f in=[/file find where name~"before-hminstall"] do={ :put [/file get $f name] }').split())
+
     def log(self):
         return [entry.get("message", "") for entry in self.rest("GET", "/log", None)]
 
     def case(self, title, code, expect, same=True, backup=False, before="", after=""):
-        old, count = self.config(), ':put [:len [/file find where name~"before-hminstall"]]'
-        backups, start = int(self.run(count)), time.time()
+        old, backups, start = self.config(), self.backups(), time.time()
         logged = len(self.log())
         out = self.run(f"{before}\n:do {code.strip()} on-error={{}}\n{after}")
         # the output of /import inside a script is not always returned: read the log too
@@ -92,8 +94,12 @@ class Router:
             errors.append(f"expected message not found: {expect}\n{out[-900:]}")
         if same and old != new:
             errors.append("configuration changed:\n" + "\n".join(difflib.unified_diff(old, new, n=0, lineterm="")))
-        if (int(self.run(count)) > backups) != backup:
-            errors.append("backup " + ("missing" if backup else "not expected"))
+        # a new backup (2 files) and the previous one are kept, the older ones are removed, the other files are not touched
+        found, ours = self.backups(), {f for f in backups if re.fullmatch(r"(flash/)?before-hminstall-[0-9-]+\.(backup|rsc)", f)}
+        previous = max((f.rsplit(".", 1)[0] for f in ours), default="")
+        wanted = {f for f in backups if f not in ours or f.rsplit(".", 1)[0] == previous} if backup else backups
+        if len(found - backups) != (2 if backup else 0) or found & backups != wanted:
+            errors.append(f"backups: {sorted(found)}, before: {sorted(backups)}")
         left = self.run(':put [:len [/system script environment find where name~"hminstall"]]; :put [:len [/file find where name~"loader-"]]').split()
         if left != ["0", "0"]:
             errors.append(f"settings or file left by the loader: {left}")
@@ -115,6 +121,10 @@ def nominal(r):
         if wanted not in config:
             failures.append(wanted)
             print("FAILED not in the configuration:", wanted)
+    # older backups to be removed, and files that only look like them
+    r.run("; ".join(f'/file add name="before-hminstall-{n}" contents="zz"' for n in (
+        "2020-01-01-000000.rsc", "2020-01-01-000000.backup", "2025-06-30-235959.rsc", "notes.txt", "2020-01-01-client.rsc")) + "; :delay 2s")
+    assert len(r.backups()) == 7, r.backups()
     r.case("second run with the loader", fill(web_loader, **SETTINGS), DONE, backup=True)
     r.case("script filled in by hand", fill(script, **SETTINGS), DONE, backup=True)
     r.case("optional settings through the loader", fill(web_loader, **SETTINGS, macAuth="yes", radiusAuthPort="1645"), DONE, same=False, backup=True)
@@ -122,6 +132,8 @@ def nominal(r):
     if "authentication-port=1645" not in config or "mac-auth-mode=mac-as-username-and-password" not in config:
         failures.append("optional settings")
         print("FAILED optional settings not applied")
+    r.case("backup that cannot be completed", fill(replace_once(script, ((":do { /export file=$bk } on-error={}", ""),)), **SETTINGS),
+           "could not be saved, nothing was changed")
 
 
 def errors(r):
