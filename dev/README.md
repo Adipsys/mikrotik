@@ -11,5 +11,7 @@ Les deux scripts de la racine sont générés, ne pas les modifier à la main :
 | `routeros-upgrade.rsc` | `routeros-upgrade-step.rsc` | `python3 dev/build-routeros-upgrade.py` |
 
 - `hotspot-acme-letsencrypt.rsc` : partie HTTPS, incluse dans l'installation. Plus proposée seule.
-- `loaders/routeros-upgrade.rsc` : à coller une fois dans une tâche Cloutik, il télécharge la dernière version de la mise à
-  jour et la lance. Il n'y en a pas pour l'installation, car ses réglages sont à remplir.
+- `loaders/` : à coller une fois dans une tâche Cloutik. Ils téléchargent la dernière version du script sur `stable` et la
+  lancent. Celui de l'installation contient les réglages à remplir : une tâche par serveur HotspotManager.
+- `test-hotspot-install.py` : teste l'installation et son chargeur sur des routeurs virtuels (Docker). À lancer avant chaque
+  push.

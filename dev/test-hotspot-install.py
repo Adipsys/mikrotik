@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Test hotspot-install.rsc and its loader on three throwaway MikroTik CHR (Docker). About two minutes, Internet access needed.
+
+Usage: python3 dev/test-hotspot-install.py [RouterOS version]
+
+Not covered, to be tested on a real router: the Let's Encrypt certificate and IP Cloud (replaced here by a local
+certificate), the portal, RADIUS and CoA.
+"""
+import base64, difflib, functools, http.server, json, re, subprocess, sys, tempfile, threading, time, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+VERSION = sys.argv[1] if len(sys.argv) > 1 else "7.24.7"
+SECRET = "zzTestSecret"
+FQDN = "zz.sn.mynetname.net"
+HM, ACME = "example.com", "acme-v02.api.letsencrypt.org"
+SETTINGS = {"hmServer": HM, "hmIp": "192.0.2.10", "radiusSecret": SECRET}
+DONE, STOP = "DONE: installation completed", "network access it needs, nothing was changed"
+failures = []
+
+
+def replace_once(text, pairs):
+    for old, new in pairs:
+        assert text.count(old) == 1, f"found {text.count(old)} time(s): {old}"
+        text = text.replace(old, new)
+    return text
+
+
+def fill(text, **values):
+    for name, value in values.items():
+        text, n = re.subn(rf'(?m)^:local {name} ".*"$', f':local {name} "{value}"', text, count=1)
+        assert n == 1, name
+    return text
+
+
+script = (ROOT / "hotspot-install.rsc").read_text()
+loader = (ROOT / "dev/loaders/hotspot-install.rsc").read_text()
+block = lambda text: text[text.index("# --- Required"):text.index('\n:local coaPort ""')]
+assert block(script) == block(loader), "the settings of the loader are not those of the script"
+# CHR has no IP Cloud and cannot get a real certificate
+script = replace_once(script, (
+    (":set fqdn [/ip cloud get dns-name]", f':set fqdn "{FQDN}"'), ("/ip cloud force-update", ""),
+    ("[/certificate find acme-managed name=$certName]", "[/certificate find name=$certName]"),
+    (":set existingDomains [:tostr [/certificate get $certificateId domain-names]]", ":set existingDomains $fqdn"),
+    ("/certificate add-acme name=$certName domain-names=$fqdn", "/certificate add name=$certName common-name=$fqdn; /certificate sign $certName")))
+
+
+class Router:
+    def __init__(self, name, port):
+        self.name, self.port = name, port
+        subprocess.run(["docker", "run", "-d", "--platform", "linux/amd64", "--name", name, "--cap-add=NET_ADMIN", "--device=/dev/net/tun",
+                        "-p", f"127.0.0.1:{port}:80", f"evilfreelancer/docker-routeros:{VERSION}"], check=True, capture_output=True)
+
+    def rest(self, method, path, data, timeout=58):
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}/rest{path}", method=method, data=None if data is None else json.dumps(data).encode(), headers={
+            "Content-Type": "application/json", "Authorization": "Basic " + base64.b64encode(b"admin:").decode()})
+        return json.loads(urllib.request.urlopen(request, timeout=timeout).read())
+
+    def run(self, code, timeout=58):
+        return self.rest("POST", "/execute", {"script": code, "as-string": True}, timeout)["ret"].replace("\r", "")
+
+    def setup(self):
+        for _ in range(60):
+            try:
+                self.run(":put 1", 3)
+                break
+            except OSError:
+                time.sleep(1)
+        self.run("/interface bridge add name=bridge; /ip address add address=10.5.50.1/24 interface=bridge; "
+                 "/ip pool add name=p ranges=10.5.50.2-10.5.50.254; /ip dhcp-server network add address=10.5.50.0/24; "
+                 "/ip dhcp-server add name=dhcp1 interface=bridge address-pool=p disabled=no; /ip dns set servers=1.1.1.1; :delay 3s")
+
+    def config(self):
+        text = re.sub(r"\\\n\s*", "", self.run("/export show-sensitive"))
+        # keymat-provider: added or removed by RouterOS on its own
+        return [l for l in text.splitlines() if not l.startswith("#") and "keymat-provider" not in l and "qkd" not in l]
+
+    def log(self):
+        return [entry.get("message", "") for entry in self.rest("GET", "/log", None)]
+
+    def case(self, title, code, expect, same=True, backup=False, before="", after=""):
+        old, count = self.config(), ':put [:len [/file find where name~"before-hminstall"]]'
+        backups, start = int(self.run(count)), time.time()
+        logged = len(self.log())
+        out = self.run(f"{before}\n:do {code.strip()} on-error={{}}\n{after}")
+        # the output of /import inside a script is not always returned: read the log too
+        messages = "\n".join(self.log()[logged:])
+        out += messages
+        new, errors = self.config(), []
+        if expect not in out:
+            errors.append(f"expected message not found: {expect}\n{out[-900:]}")
+        if same and old != new:
+            errors.append("configuration changed:\n" + "\n".join(difflib.unified_diff(old, new, n=0, lineterm="")))
+        if (int(self.run(count)) > backups) != backup:
+            errors.append("backup " + ("missing" if backup else "not expected"))
+        left = self.run(':put [:len [/system script environment find where name~"hminstall"]]; :put [:len [/file find where name~"loader-"]]').split()
+        if left != ["0", "0"]:
+            errors.append(f"settings or file left by the loader: {left}")
+        if SECRET in messages:
+            errors.append("RADIUS secret written in the log")
+        if errors:
+            failures.append(title)
+        print(f"{'FAILED' if errors else 'ok':7}{title} ({time.time() - start:.0f} s)" + "".join("\n   " + e for e in errors), flush=True)
+
+    def remove(self):
+        subprocess.run(["docker", "rm", "-f", "-v", self.name], capture_output=True)
+
+
+def nominal(r):
+    r.setup()
+    r.case("installation with the loader", fill(web_loader, **SETTINGS), DONE, same=False, backup=True)
+    config = "\n".join(r.config())
+    for wanted in (f"secret={SECRET}", "address=192.0.2.10", "idle-timeout=none", f"dns-name={FQDN}"):
+        if wanted not in config:
+            failures.append(wanted)
+            print("FAILED not in the configuration:", wanted)
+    r.case("second run with the loader", fill(web_loader, **SETTINGS), DONE, backup=True)
+    r.case("script filled in by hand", fill(script, **SETTINGS), DONE, backup=True)
+    r.case("optional settings through the loader", fill(web_loader, **SETTINGS, macAuth="yes", radiusAuthPort="1645"), DONE, same=False, backup=True)
+    config = "\n".join(r.config())
+    if "authentication-port=1645" not in config or "mac-auth-mode=mac-as-username-and-password" not in config:
+        failures.append("optional settings")
+        print("FAILED optional settings not applied")
+
+
+def errors(r):
+    r.setup()
+    r.case("loader without settings", web_loader, "3 setting(s) to correct")
+    r.case("real download from GitHub, without settings", loader, "setting(s) to correct")
+    r.case("loader, download impossible", fill(web_loader.replace(web, web + "/missing"), **SETTINGS), "could not be downloaded, nothing was changed")
+    r.case("wrong server name", fill(script, **{**SETTINGS, "hmServer": "zz-nope.example.com"}), STOP)
+
+
+def network(r):
+    r.setup()
+    dns = "/ip dns static add name={} address=192.0.2.1"
+    clean = "/ip dns static remove [find where !dynamic]; /ip dns cache flush"
+    hand = fill(script, **SETTINGS)
+    r.case("HotspotManager unreachable", hand, "HotspotManager cannot be reached", before=dns.format(HM), after=clean)
+    r.case("Let's Encrypt unreachable", hand, "Let's Encrypt cannot be reached", before=dns.format(ACME), after=clean)
+    r.case("no DNS", hand, "no name can be resolved", before='/ip dns set servers=""; /ip dhcp-client set [find] use-peer-dns=no; /ip dns cache flush',
+           after="/ip dhcp-client set [find] use-peer-dns=yes; /ip dns set servers=1.1.1.1")
+    r.case("no route", hand, "Network unreachable", before="/ip dhcp-client set [find] add-default-route=no; :delay 2s",
+           after="/ip dhcp-client set [find] add-default-route=yes; :delay 2s")
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+routers = []
+with tempfile.TemporaryDirectory() as folder:
+    (Path(folder) / "hotspot-install.rsc").write_text(script)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=folder))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for i in range(1, 4):
+            routers.append(Router(f"mikrotik-test-{i}", 18080 + i))
+        host = subprocess.run(["docker", "exec", routers[0].name, "getent", "hosts", "host.docker.internal"], check=True, capture_output=True, text=True).stdout.split()[0]
+        web = f"http://{host}:{server.server_port}"
+        # the local version is tested, not the one online
+        web_loader = replace_once(loader, (("https://raw.githubusercontent.com/Adipsys/mikrotik/stable", web), ("check-certificate=yes", "check-certificate=no")))
+        with ThreadPoolExecutor() as pool:
+            for job in [pool.submit(job, router) for job, router in zip((nominal, errors, network), routers)]:
+                job.result()
+    finally:
+        for router in routers:
+            router.remove()
+print(f"\n{len(failures)} FAILURE(S): {', '.join(failures)}" if failures else "\nALL OK")
+sys.exit(bool(failures))

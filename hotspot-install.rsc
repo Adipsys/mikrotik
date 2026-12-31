@@ -33,6 +33,25 @@
 :local radiusAcctPort ""
 :local coaPort ""
 
+# settings given by the Cloutik loader (dev/loaders/hotspot-install.rsc) replace the ones above.
+# They contain the RADIUS secret: removed from the memory of the router as soon as they are read
+:global hminstallSettings
+:if ([:typeof $hminstallSettings] = "array") do={
+    :if ([:typeof ($hminstallSettings->"hmServer")] != "nothing") do={ :set hmServer [:tostr ($hminstallSettings->"hmServer")] }
+    :if ([:typeof ($hminstallSettings->"hmIp")] != "nothing") do={ :set hmIp [:tostr ($hminstallSettings->"hmIp")] }
+    :if ([:typeof ($hminstallSettings->"radiusSecret")] != "nothing") do={ :set radiusSecret [:tostr ($hminstallSettings->"radiusSecret")] }
+    :if ([:typeof ($hminstallSettings->"sendLogs")] != "nothing") do={ :set sendLogs [:tostr ($hminstallSettings->"sendLogs")] }
+    :if ([:typeof ($hminstallSettings->"hsInterface")] != "nothing") do={ :set hsInterface [:tostr ($hminstallSettings->"hsInterface")] }
+    :if ([:typeof ($hminstallSettings->"coaIp")] != "nothing") do={ :set coaIp [:tostr ($hminstallSettings->"coaIp")] }
+    :if ([:typeof ($hminstallSettings->"macAuth")] != "nothing") do={ :set macAuth [:tostr ($hminstallSettings->"macAuth")] }
+    :if ([:typeof ($hminstallSettings->"dnsServers")] != "nothing") do={ :set dnsServers [:tostr ($hminstallSettings->"dnsServers")] }
+    :if ([:typeof ($hminstallSettings->"radiusAuthPort")] != "nothing") do={ :set radiusAuthPort [:tostr ($hminstallSettings->"radiusAuthPort")] }
+    :if ([:typeof ($hminstallSettings->"radiusAcctPort")] != "nothing") do={ :set radiusAcctPort [:tostr ($hminstallSettings->"radiusAcctPort")] }
+    :if ([:typeof ($hminstallSettings->"coaPort")] != "nothing") do={ :set coaPort [:tostr ($hminstallSettings->"coaPort")] }
+}
+:set hminstallSettings
+/system script environment remove [find where name="hminstallSettings"]
+
 # ============================================================
 # Checks: nothing is changed before they all pass
 # ============================================================

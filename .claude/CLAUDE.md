@@ -1,0 +1,29 @@
+# Scripts MikroTik pour HotspotManager
+
+Dépôt **public**, lu par les clients et par les tâches Cloutik. Une seule branche, `stable` : **chaque push est tout de suite
+en ligne** et sera exécuté sur de vrais routeurs en service.
+
+## Avant chaque push
+
+Ne rien pousser sans la demande explicite du mainteneur, et seulement si tout ceci est fait :
+
+1. Régénérer les scripts de la racine, jamais modifiés à la main : `python3 dev/build-hotspot-install.py` et
+   `python3 dev/build-routeros-upgrade.py`.
+2. `python3 dev/test-hotspot-install.py` doit finir par `ALL OK` (Docker, environ deux minutes). Un cas ajouté ou un
+   défaut corrigé dans le script = un cas ajouté dans ce test.
+3. Dire clairement ce qui n'a été testé que sur routeur virtuel. Certificat Let's Encrypt, portail, RADIUS et CoA ne se
+   testent que sur un vrai routeur de test, jamais sur celui d'un client.
+4. `routeros-upgrade.rsc` n'a pas de test automatique : tout changement se teste sur un routeur virtuel en version 6 et 7.
+5. Relire le diff : aucun secret, adresse IP réelle, adresse MAC, nom de client ou de serveur. Exemples autorisés :
+   `wifi.example.com`, `192.0.2.x`.
+
+## Règles des scripts
+
+- Contrôler avant de modifier, donner toutes les causes d'erreur d'un coup, faire une sauvegarde avant tout changement.
+- Pouvoir être relancé sans rien changer si tout est déjà conforme, et ne pas couper un hotspot en service.
+- Ne pas modifier les règles de pare-feu existantes : avertir seulement.
+- Ne jamais écrire le secret RADIUS dans le journal ni le laisser en mémoire.
+- Garder `{ }` autour du script : un collage coupé ne s'exécute pas.
+- Les réglages de `dev/loaders/hotspot-install.rsc` sont les mêmes que ceux du script : les changer ensemble.
+- Ne pas déplacer les fichiers de la racine ni `dev/loaders/` : des tâches Cloutik lisent ces adresses.
+- Messages des scripts en anglais ; README en français et en anglais, courts. Le détail va dans la documentation.
