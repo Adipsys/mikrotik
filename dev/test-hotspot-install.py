@@ -173,7 +173,12 @@ def network(r):
     if services() != before:
         failures.append("services changed without being asked")
     off = fill(web_loader, **SETTINGS, disableServices="yes")
+    r.run("/ip firewall filter add chain=forward action=fasttrack-connection connection-state=established,related")
     r.case("services turned off", off, "services turned off: ", same=False, backup=True)
+    # fasttrack is turned off at the same time, the rule is kept
+    rules = r.run(":foreach f in=[/ip firewall filter find where action=fasttrack-connection && !dynamic] do={ :put [/ip firewall filter get $f disabled] }").split()
+    if rules != ["true"]:
+        failures.append(f"fasttrack not turned off: {rules}")
     if services() != before - closed:
         failures.append(f"services left on: {sorted(services())}")
     r.case("services already off", off, DONE, backup=True)

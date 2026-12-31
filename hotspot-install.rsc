@@ -922,6 +922,13 @@ $info ("walled garden: " . $wgHost . " and " . $hmIp)
 }
 
 # ============================================================
+# Fasttrack: always turned off, its traffic bypasses the bandwidth limits and the quotas
+# ============================================================
+
+:local fasttrack [/ip firewall filter find where action=fasttrack-connection && !disabled && !dynamic]
+:if ([:len $fasttrack] > 0) do={ /ip firewall filter disable $fasttrack; $info "fasttrack turned off: bandwidth limits and quotas would not apply" }
+
+# ============================================================
 # Administration services
 # ============================================================
 
@@ -940,7 +947,6 @@ $info ("walled garden: " . $wgHost . " and " . $hmIp)
 # Summary
 # ============================================================
 
-:if ([:len [/ip firewall filter find where action=fasttrack-connection && !disabled && !dynamic]] > 0) do={ $warn "fasttrack is active: bandwidth limits and quotas may not apply" }
 # CoA: would the firewall drop a new UDP packet from HotspotManager? Only a warning, the rules are never changed
 :local coaFrom $hmIp
 :if ([:len $coaIp] > 0) do={ :set coaFrom $coaIp }
