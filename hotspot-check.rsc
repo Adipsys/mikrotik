@@ -1,14 +1,14 @@
 {
-# HotspotManager health check of a MikroTik router - READ ONLY, nothing is changed
-# Pasted as it is in the Cloutik configuration "Global check": not a loader, so that it also works without Internet access.
-# When this file changes, paste it again in Cloutik.
-# Checks: RouterOS >= 7.23, RouterBOOT, unfinished upgrade, hotspot package (smips), clock (NTP), IP Cloud name, HTTPS certificate,
-#   DHCP option 114 (value and sent on each HM hotspot network), HM hotspot profiles and api.json, RADIUS, CoA, fasttrack
-# Messages: router log, prefix "hmcheck:". Each problem is one warning line "hmcheck: KO ..."
-# Last line: "hmcheck: <identity> ALL OK" or "hmcheck: <identity> N problem(s)"
-# Fix: version and RouterBOOT: Cloutik "MAJ V6 -> V7" (loaders/routeros-upgrade.rsc)
-#   RADIUS and CoA: Cloutik "Installation / Mise en conformite" of the server (loaders/hotspot-install.rsc)
-#   the rest: Cloutik "Mise en conformite - General" (loaders/hotspot-compliance.rsc)
+# Controle d'un routeur MikroTik avec HotspotManager - LECTURE SEULE, rien n'est modifie
+# Terminal : glisser ce fichier dans Files, puis /import file-name=hotspot-check.rsc. Marche sans acces a GitHub.
+# Cloutik : a coller tel quel dans la configuration "Global check"
+# Controle : RouterOS >= 7.25.2, RouterBOOT, mise a jour non terminee, paquet hotspot (smips), heure (NTP), nom IP Cloud,
+#   certificat HTTPS, option DHCP 114, profils hotspot et api.json, RADIUS, CoA, fasttrack
+# Messages dans le journal : "hmcheck:". Une ligne "hmcheck: KO ..." par probleme
+# Derniere ligne : "hmcheck: <routeur> ALL OK" ou "hmcheck: <routeur> N problem(s)"
+# Pour corriger : version et RouterBOOT : loaders/routeros-upgrade.rsc (Cloutik "MAJ V6 -> V7")
+#   RADIUS et CoA : loaders/hotspot-install.rsc (Cloutik "Installation / Mise en conformite" du serveur)
+#   le reste : loaders/hotspot-compliance.rsc (Cloutik "Mise en conformite - General")
 
 :local id [/system identity get name]
 :local nKo 0
@@ -17,13 +17,18 @@
 # ---------- RouterOS, RouterBOOT, upgrade chain ----------
 :local ver [/system resource get version]
 :local d1 [:find $ver "."]
-:local d2 [:find $ver "." ($d1 + 1)]
-:if ([:typeof $d2] = "nil") do={ :set d2 [:find $ver " " ($d1 + 1)] }
-:if ([:typeof $d2] = "nil") do={ :set d2 [:len $ver] }
-:local major [:tonum [:pick $ver 0 $d1]]
-:local minor [:tonum [:pick $ver ($d1 + 1) $d2]]
-:if (($major < 7) || (($major = 7) && ($minor < 23))) do={
-    :log warning ("hmcheck: KO RouterOS " . $ver . " < 7.23 (run MAJ V6 -> V7)")
+:local minor ""
+:local pos ($d1 + 1)
+:while ([:pick $ver $pos] ~ "^[0-9]\$") do={ :set minor ($minor . [:pick $ver $pos]); :set pos ($pos + 1) }
+:local patch ""
+:if ([:pick $ver $pos] = ".") do={
+    :set pos ($pos + 1)
+    :while ([:pick $ver $pos] ~ "^[0-9]\$") do={ :set patch ($patch . [:pick $ver $pos]); :set pos ($pos + 1) }
+}
+:if ([:len $patch] = 0) do={ :set patch "0" }
+# 7.25.2 = 72502
+:if ((([:tonum [:pick $ver 0 $d1]] * 10000) + ([:tonum $minor] * 100) + [:tonum $patch]) < 72502) do={
+    :log warning ("hmcheck: KO RouterOS " . $ver . " < 7.25.2 (run MAJ V6 -> V7)")
     :set nKo ($nKo + 1)
 } else={
     :log info ("hmcheck: RouterOS " . $ver)

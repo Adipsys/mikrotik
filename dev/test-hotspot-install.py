@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = sys.argv[1] if len(sys.argv) > 1 else "7.24.7"
+VERSION = sys.argv[1] if len(sys.argv) > 1 else "7.25.3"
 SECRET = "zzTestSecret"
 FQDN = "zz.sn.mynetname.net"
 HM, ACME = "example.com", "acme-v02.api.letsencrypt.org"
@@ -35,12 +35,12 @@ def fill(text, **values):
 
 
 script = (ROOT / "hotspot-install.rsc").read_text()
-loader = (ROOT / "dev/loaders/hotspot-install.rsc").read_text()
-check_script = (ROOT / "dev/hotspot-check.rsc").read_text()
-general_loader = (ROOT / "dev/loaders/hotspot-compliance.rsc").read_text()
-block = lambda text: text[text.index("# --- Required"):text.index('\n:local walledGarden ""')]
+loader = (ROOT / "loaders/hotspot-install.rsc").read_text()
+check_script = (ROOT / "hotspot-check.rsc").read_text()
+general_loader = (ROOT / "loaders/hotspot-compliance.rsc").read_text()
+block = lambda text: text[text.index("# --- Obligatoires"):text.index('\n:local walledGarden ""')]
 assert block(script) == block(loader), "the settings of the loader are not those of the script"
-download = lambda text: re.sub(r'(?m)^ *:global hminstallSettings \{.*$', "", text[text.index("# Download and run"):])
+download = lambda text: re.sub(r'(?m)^ *:global hminstallSettings \{.*$', "", text[text.index("# Telechargement et lancement"):])
 assert download(loader) == download(general_loader), "the two loaders do not download the script in the same way"
 # CHR has no IP Cloud and cannot get a real certificate
 script = replace_once(script, (
@@ -54,11 +54,19 @@ check_script = replace_once(check_script, (
     ("[/certificate find acme-managed name=$fqdn]", "[/certificate find name=$fqdn]")))
 
 
+# 7.25 is not published for Docker: image made on this computer by build-test-image.py
+IMAGE = f"mikrotik-test:{VERSION}"
+if subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True).returncode:
+    IMAGE = f"evilfreelancer/docker-routeros:{VERSION}"
+    if VERSION.startswith("7.25"):
+        sys.exit(f"image mikrotik-test:{VERSION} not found: run python3 dev/build-test-image.py, then give its version to this test")
+
+
 class Router:
     def __init__(self, name, port):
         self.name, self.port = name, port
         subprocess.run(["docker", "run", "-d", "--platform", "linux/amd64", "--name", name, "--cap-add=NET_ADMIN", "--device=/dev/net/tun",
-                        "-p", f"127.0.0.1:{port}:80", f"evilfreelancer/docker-routeros:{VERSION}"], check=True, capture_output=True)
+                        "-p", f"127.0.0.1:{port}:80", IMAGE], check=True, capture_output=True)
 
     def rest(self, method, path, data, timeout=58):
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}/rest{path}", method=method, data=None if data is None else json.dumps(data).encode(), headers={
@@ -121,8 +129,27 @@ class Router:
         subprocess.run(["docker", "rm", "-f", "-v", self.name], capture_output=True)
 
 
+def versions(r):
+    """Minimum version, read in the same way by the script, its loaders and the check."""
+    for name, text in (("script", script), ("loader", loader), ("general loader", general_loader), ("check", check_script)):
+        start = text.index(":local ver [/system resource get version]")
+        end = text.index(" < 72502)", start)
+        read, test = text[start:end].rsplit(":if (", 1)
+        for version, old in (("6.49.24 (long-term)", True), ("7.9", True), ("7.24.8 (long-term)", True), ("7.25 (stable)", True), ("7.25.1 (stable)", True),
+                             ("7.25rc3 (testing)", True), ("7.25.2 (stable)", False), ("7.25.10 (stable)", False), ("7.26beta2 (testing)", False),
+                             ("7.26 (stable)", False), ("7.30.1", False), ("8.0", False)):
+            code = read.replace("[/system resource get version]", f'"{version}"') + f":put ({test} < 72502)"
+            got = r.run("{" + code + "}").strip()
+            if got != str(old).lower():
+                failures.append(f"version {version}, {name}")
+                print(f"FAILED {name}: {version} too old = {got}")
+    print("ok     versions accepted and refused")
+
+
 def nominal(r):
     r.setup()
+    versions(r)
+    r.case("RouterOS 7.25.1", fill(script.replace("[/system resource get version]", '"7.25.1 (stable)"'), **SETTINGS), "STOP RouterOS 7.25.2 minimum")
     r.case("installation with the loader", fill(web_loader, **SETTINGS), DONE, same=False, backup=True)
     config = "\n".join(r.config())
     for wanted in (f"secret={SECRET}", "address=192.0.2.10", "idle-timeout=none", "html-directory=HotspotManagerFiles", f"dns-name={FQDN}"):

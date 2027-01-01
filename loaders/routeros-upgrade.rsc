@@ -1,7 +1,7 @@
-# Loader: downloads routeros-upgrade.rsc from the stable branch of github.com/Adipsys/mikrotik and runs it.
-# Paste this text once (Cloutik task, terminal or /import). New versions are picked up from the stable branch.
-# Needs HTTPS access to raw.githubusercontent.com. Messages go to the router log with the prefix "loader:".
-# RouterOS 7: the certificate of GitHub is always checked. RouterOS 6: it is not.
+# Loader : met a jour RouterOS (version 6 ou 7) et RouterBOOT. LE ROUTEUR REDEMARRE PLUSIEURS FOIS.
+# Telecharge la derniere version de routeros-upgrade.rsc (github.com/Adipsys/mikrotik) et la lance. A coller dans le terminal ou Cloutik.
+# Le routeur doit joindre raw.githubusercontent.com. Messages dans le journal : "loader:", puis "upgrade:"
+# RouterOS 7 : le certificat de GitHub est toujours controle. RouterOS 6 : il ne l'est pas.
 {
 :local name "routeros-upgrade.rsc"
 :local url ("https://raw.githubusercontent.com/Adipsys/mikrotik/stable/" . $name)

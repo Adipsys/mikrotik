@@ -1,47 +1,47 @@
 # ============================================================
-# SETTINGS: fill in these lines, nothing else
+# REGLAGES : remplir ces lignes, rien d'autre
 # ============================================================
 
-# --- Required: the script stops if one of these is missing ---
-# HotspotManager server name, without https://
+# --- Obligatoires : le script s'arrete s'il en manque un ---
+# Nom du serveur HotspotManager, sans https://
 :local hmServer "wifi.example.com"
-# HotspotManager IP address
+# Adresse IP de HotspotManager
 :local hmIp ""
-# RADIUS secret, the same as in HotspotManager
+# Secret RADIUS, le meme que dans HotspotManager
 :local radiusSecret "CHANGE-ME"
-# Send user traffic logs to HotspotManager (legal logs): yes or no
+# Envoyer les logs de trafic a HotspotManager (obligation legale) : yes ou no
 :local sendLogs "no"
 
-# --- Optional: leave as is if you do not need them ---
-# Interface of the hotspot network, with an IP address and a DHCP server
-# (empty: the interface of the existing HotspotManager hotspot, or "bridge" for a new installation)
+# --- En option : laisser tel quel si vous n'en avez pas besoin ---
+# Interface du reseau WiFi, avec une adresse IP et un serveur DHCP
+# (vide : celle du hotspot HotspotManager deja en place, ou "bridge" pour une nouvelle installation)
 :local hsInterface ""
-# IP address that sends the CoA messages, if it is not hmIp
+# Adresse IP qui envoie les messages CoA, si ce n'est pas hmIp
 :local coaIp ""
-# Authentication by MAC address: keep (not changed), yes or no
+# Authentification par adresse MAC : keep (ne change rien), yes ou no
 :local macAuth "keep"
-# Turn off telnet, ssh, ftp, api and api-ssl on the router: yes or no (no: only a warning). WinBox and WebFig are not changed.
-# Do not use yes if the router is managed through one of these services
+# Couper telnet, ssh, ftp, api et api-ssl sur le routeur : yes ou no (no : avertit seulement). WinBox et WebFig ne changent pas.
+# Ne pas mettre yes si le routeur est gere par l'un de ces services
 :local disableServices "no"
-# DNS servers, for example DNS Protect: "1.2.3.4,5.6.7.8" (empty: not changed)
+# Serveurs DNS, par exemple DNS Protect : "1.2.3.4,5.6.7.8" (vide : ne change rien)
 :local dnsServers ""
-# RADIUS and CoA ports, the same as in HotspotManager
-# (empty: the ports already set on the router, or 1812, 1813 and 3799 for a new installation)
+# Ports RADIUS et CoA, les memes que dans HotspotManager
+# (vide : ceux deja en place sur le routeur, ou 1812, 1813 et 3799 pour une nouvelle installation)
 :local radiusAuthPort ""
 :local radiusAcctPort ""
 :local coaPort ""
-# Port of HotspotManager that receives the logs (empty: 514)
+# Port de HotspotManager qui recoit les logs (vide : 514)
 :local syslogPort ""
-# Other sites open before the login, separated by commas, without https:// or path: "*.example.com,help.example.org" (empty: none)
-# Each site is added only once. Removing a site from this list does not remove it from the router
+# Autres sites ouverts avant la connexion, separes par des virgules, sans https:// ni chemin : "*.example.com,help.example.org" (vide : aucun)
+# Un site n'est ajoute qu'une fois. Le retirer de cette liste ne le retire pas du routeur
 :local walledGarden ""
 
-# General mode, only used by dev/loaders/hotspot-compliance.rsc: no setting needed. Brings the active HotspotManager hotspots of the
-# router into line (pages, HTTPS, DHCP option 114, clock, fasttrack). RADIUS, CoA, logs, login methods and DNS are not changed
+# Mode general, reserve a loaders/hotspot-compliance.rsc : aucun reglage. Remet en conformite les hotspots HotspotManager actifs
+# (pages, HTTPS, option DHCP 114, heure, fasttrack). Ne change ni RADIUS, ni CoA, ni logs, ni DNS
 :local general false
 
-# settings given by the Cloutik loaders (dev/loaders/) replace the ones above.
-# They contain the RADIUS secret: removed from the memory of the router as soon as they are read
+# Les reglages donnes par un loader remplacent ceux du dessus.
+# Ils contiennent le secret RADIUS : effaces de la memoire du routeur des qu'ils sont lus
 :global hminstallSettings
 :if ([:typeof $hminstallSettings] = "array") do={
     :if ([:tostr ($hminstallSettings->"general")] = "yes") do={ :set general true }
@@ -109,9 +109,15 @@
 :local minorText ""
 :local pos ($d1 + 1)
 :while ([:pick $ver $pos] ~ "^[0-9]\$") do={ :set minorText ($minorText . [:pick $ver $pos]); :set pos ($pos + 1) }
-:local major [:tonum [:pick $ver 0 $d1]]
-:local minor [:tonum $minorText]
-:if (($major < 7) || (($major = 7) && ($minor < 23))) do={ $stop ("RouterOS 7.23 minimum, this router runs " . $ver . ": run routeros-upgrade.rsc first") }
+:local patch ""
+:if ([:pick $ver $pos] = ".") do={
+    :set pos ($pos + 1)
+    :while ([:pick $ver $pos] ~ "^[0-9]\$") do={ :set patch ($patch . [:pick $ver $pos]); :set pos ($pos + 1) }
+}
+:if ([:len $patch] = 0) do={ :set patch "0" }
+# 7.25.2 = 72502. 7.23 is enough to get the certificate, but before 7.24.7 and 7.25.2 the services may keep the old one after its
+# renewal (MikroTik changelog)
+:if ((([:tonum [:pick $ver 0 $d1]] * 10000) + ([:tonum $minorText] * 100) + [:tonum $patch]) < 72502) do={ $stop ("RouterOS 7.25.2 minimum, this router runs " . $ver . ": run routeros-upgrade.rsc first") }
 :if ([:len [/system scheduler find where name="upgrade-auto"]] > 0) do={ $stop "RouterOS upgrade in progress, wait for upgrade: DONE in the log" }
 :local menuOk true
 :do { :local c [:parse ":return [:len [/ip hotspot find]]"]; :local n [$c] } on-error={ :set menuOk false }

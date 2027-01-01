@@ -1,12 +1,12 @@
 {
-# Loader: downloads hotspot-install.rsc from the stable branch of github.com/Adipsys/mikrotik and runs it in general mode.
-# For any router that already has an active HotspotManager hotspot, whatever its server. No setting, no secret.
-# Brought into line: portal pages, HTTPS certificate, DHCP option 114, api.json, clock (NTP), fasttrack.
-# Not changed: RADIUS, CoA, traffic logs, login methods, DNS servers. A new router needs hotspot-install.rsc.
-# Needs HTTPS access to raw.githubusercontent.com. Messages: router log, prefix "loader:", then "hminstall:" and "acme:"
+# Loader : remet en conformite un routeur qui a deja un hotspot HotspotManager actif. Aucun reglage, aucun secret.
+# Telecharge la derniere version de hotspot-install.rsc (github.com/Adipsys/mikrotik) et la lance en mode general.
+# Corrige : pages du portail, certificat HTTPS, option DHCP 114, api.json, heure (NTP), fasttrack.
+# Ne change pas : RADIUS, CoA, logs de trafic, serveurs DNS. Pour un routeur neuf : loaders/hotspot-install.rsc.
+# Le routeur doit joindre raw.githubusercontent.com. Messages dans le journal : "loader:", puis "hminstall:" et "acme:"
 
 # ============================================================
-# Download and run
+# Telechargement et lancement (ne rien modifier)
 # ============================================================
 
 :local name "hotspot-install.rsc"
@@ -17,10 +17,16 @@
 :local minor ""
 :local pos ($d1 + 1)
 :while ([:pick $ver $pos] ~ "^[0-9]\$") do={ :set minor ($minor . [:pick $ver $pos]); :set pos ($pos + 1) }
-:local major [:tonum [:pick $ver 0 $d1]]
-:if (($major < 7) || (($major = 7) && ([:tonum $minor] < 23))) do={
-    :log error ("loader: RouterOS 7.23 minimum, this router runs " . $ver . ": run routeros-upgrade.rsc first")
-    :error ("loader: RouterOS 7.23 minimum, this router runs " . $ver)
+:local patch ""
+:if ([:pick $ver $pos] = ".") do={
+    :set pos ($pos + 1)
+    :while ([:pick $ver $pos] ~ "^[0-9]\$") do={ :set patch ($patch . [:pick $ver $pos]); :set pos ($pos + 1) }
+}
+:if ([:len $patch] = 0) do={ :set patch "0" }
+# 7.25.2 = 72502
+:if ((([:tonum [:pick $ver 0 $d1]] * 10000) + ([:tonum $minor] * 100) + [:tonum $patch]) < 72502) do={
+    :log error ("loader: RouterOS 7.25.2 minimum, this router runs " . $ver . ": run routeros-upgrade.rsc first")
+    :error ("loader: RouterOS 7.25.2 minimum, this router runs " . $ver)
 }
 :do { /file remove [find where name=$dst] } on-error={}
 # The certificate of GitHub is always checked. Some routers do not trust the authorities built in RouterOS (often after an

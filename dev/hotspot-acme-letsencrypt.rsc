@@ -1,5 +1,5 @@
 # MikroTik IP Cloud DDNS + ACME Let's Encrypt + external captive portal
-# RouterOS 7.23 minimum
+# The RouterOS version is checked before, by hotspot-install.src.rsc
 # Only active HotSpot servers whose login.html calls HM (hotspot.php) are configured, the others are left untouched
 # No firewall, RADIUS, DNS or management service configuration is modified
 # DHCP: only option 114 (captive portal API) is updated or created
@@ -7,44 +7,6 @@
 # All messages go to the router log with the prefix "acme:"
 
 :log info "acme: HotSpot ACME automatic configuration started"
-
-# ------------------------------------------------------------
-# RouterOS 7.23 minimum
-# ------------------------------------------------------------
-
-:local rosVersion [/system resource get version]
-:local firstDot [:find $rosVersion "."]
-
-:if ([:typeof $firstDot] = "nil") do={
-    :log error ("acme: ACME aborted: unable to parse RouterOS version " . $rosVersion)
-    :error "Unable to parse RouterOS version"
-}
-
-:local minorStart ($firstDot + 1)
-:local minorEnd [:find $rosVersion "." $minorStart]
-
-:if ([:typeof $minorEnd] = "nil") do={
-    :set minorEnd [:find $rosVersion " " $minorStart]
-}
-
-:if ([:typeof $minorEnd] = "nil") do={
-    :set minorEnd [:len $rosVersion]
-}
-
-:local rosMajor [:tonum [:pick $rosVersion 0 $firstDot]]
-:local rosMinor [:tonum [:pick $rosVersion $minorStart $minorEnd]]
-
-:if (([:typeof $rosMajor] = "nil") || ([:typeof $rosMinor] = "nil")) do={
-    :log error ("acme: ACME aborted: unable to parse RouterOS version " . $rosVersion)
-    :error "Unable to parse RouterOS version"
-}
-
-:if (($rosMajor < 7) || (($rosMajor = 7) && ($rosMinor < 23))) do={
-    :log error ("acme: ACME aborted: RouterOS 7.23 minimum required (" . $rosVersion . ")")
-    :error "RouterOS 7.23 minimum required"
-}
-
-:log info ("acme: RouterOS version check passed: " . $rosVersion)
 
 # ------------------------------------------------------------
 # HM HotSpot servers = active servers whose login.html calls the HM portal (hotspot.php?login_url=)
