@@ -36,6 +36,7 @@ def fill(text, **values):
 
 script = (ROOT / "hotspot-install.rsc").read_text()
 loader = (ROOT / "dev/loaders/hotspot-install.rsc").read_text()
+check_script = (ROOT / "dev/hotspot-check.rsc").read_text()
 general_loader = (ROOT / "dev/loaders/hotspot-compliance.rsc").read_text()
 block = lambda text: text[text.index("# --- Required"):text.index('\n:local walledGarden ""')]
 assert block(script) == block(loader), "the settings of the loader are not those of the script"
@@ -47,6 +48,10 @@ script = replace_once(script, (
     ("[/certificate find acme-managed name=$certName]", "[/certificate find name=$certName]"),
     (":set existingDomains [:tostr [/certificate get $certificateId domain-names]]", ":set existingDomains $fqdn"),
     ("/certificate add-acme name=$certName domain-names=$fqdn", "/certificate add name=$certName common-name=$fqdn; /certificate sign $certName")))
+
+check_script = replace_once(check_script, (
+    (":local fqdn [:tostr [/ip cloud get dns-name]]", f':local fqdn "{FQDN}"'), (":local ddns [:tostr [/ip cloud get ddns-enabled]]", ':local ddns "yes"'),
+    ("[/certificate find acme-managed name=$fqdn]", "[/certificate find name=$fqdn]")))
 
 
 class Router:
@@ -137,6 +142,24 @@ def nominal(r):
         print("FAILED optional settings not applied")
     r.case("backup that cannot be completed", fill(replace_once(script, ((":do { /export file=$bk } on-error={}", ""),)), **SETTINGS),
            "could not be saved, nothing was changed")
+    check(r)
+
+
+def check(r):
+    """Health check (read only), on a router already installed by nominal()."""
+    r.case("check, everything right", check_script, "ALL OK")
+    for title, broken, message in (
+            ("RADIUS", "/radius disable [find]", "no RADIUS server for the hotspot"), ("CoA", "/radius incoming set accept=no", "CoA is off"),
+            ("fasttrack", "/ip firewall filter add chain=forward action=fasttrack-connection connection-state=established,related", "fasttrack is on"),
+            ("NTP", "/system ntp client set enabled=no", "NTP client is off"),
+            ("option 114", '/ip dhcp-server option set [find where code=114] value="\'https://zz/api\'"', "expected 'https://"),
+            ("HTTPS", "/ip hotspot profile set [find where name=HotspotManager] login-by=http-pap", "https and http-pap needed"),
+            ("api.json", '/file set [find where name="HotspotManagerFiles/api.json"] contents="zz"', "is not a captive portal file")):
+        r.run(broken + "; :delay 1s")
+        r.case(f"check, {title} wrong", check_script, message)
+    r.case("check, number of problems", check_script, " 8 problem(s)")  # turning HTTPS off also removes the certificate
+    r.run("/ip hotspot disable [find]")
+    r.case("check, no active hotspot", check_script, "no active hotspot server calling HM")
 
 
 def errors(r):

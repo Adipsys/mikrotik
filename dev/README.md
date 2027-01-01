@@ -16,5 +16,7 @@ Les deux scripts de la racine sont générés, ne pas les modifier à la main :
 - `loaders/hotspot-compliance.rsc` : remet en conformité un routeur qui a déjà un hotspot HotspotManager, sans réglage ni secret
   (mode général de `hotspot-install.rsc`). Pages, HTTPS, option DHCP 114, heure et fasttrack seulement ; ne change ni RADIUS,
   ni CoA, ni logs, ni méthodes de connexion, ni DNS.
+- `hotspot-check.rsc` : contrôle d'un routeur en lecture seule. Copie de la configuration Cloutik « Global check », pas un
+  chargeur : il doit marcher sans Internet. Après un changement ici, le recoller dans Cloutik.
 - `test-hotspot-install.py` : teste l'installation et ses deux chargeurs sur des routeurs virtuels (Docker). À lancer avant chaque
   push.
